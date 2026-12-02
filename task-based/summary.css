@@ -85,3 +85,8 @@ button.resumen-hourly-help { border:1px solid var(--gris-borde);font:inherit;tex
 .resumen-hourly-help .help-mark { display:inline-flex; }
 .resumen-hourly-help:focus-visible { outline:2px solid var(--azul);outline-offset:3px; }
 .resumen-kpis { align-items:stretch; }
+
+.resumen-period-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.resumen-sales-time { margin-top:16px;padding-top:12px;border-top:1px solid var(--gris-borde); }
+.resumen-sales-time .resumen-kpis { margin:0; }
+.resumen-val-neutral { color:var(--gris-oscuro); }
