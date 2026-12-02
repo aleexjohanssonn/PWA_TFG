@@ -278,17 +278,17 @@ test('Scenario 1 (7d This week): active crisis, two-tier stock, busy-work, and s
   assert.equal(m.card4.buyNext[0].tone, 'red');
   assert.equal(m.card4.buyNext[0].qty, 3);
   assert.equal(Resumen.formatDays(m.card4.buyNext[0].daysLeft), '2.5');
-  assert.equal(m.card4.buyNext[0].buyQty, 5.5);
-  assert.equal(m.card4.buyNext[0].estCostCents, 2475);
+  assert.equal(m.card4.buyNext[0].buyQty, 6);
+  assert.equal(m.card4.buyNext[0].estCostCents, 2700);
 
   assert.equal(m.card4.buyNext[1].name, NAMES.mEsen);
   assert.equal(m.card4.buyNext[1].tone, 'amber');
   assert.equal(m.card4.buyNext[1].qty, 430);
   assert.equal(Resumen.formatDays(m.card4.buyNext[1].daysLeft), '5.1');
-  assert.equal(m.card4.buyNext[1].buyQty, 155);
-  assert.equal(m.card4.buyNext[1].estCostCents, 837);
+  assert.equal(m.card4.buyNext[1].buyQty, 200);
+  assert.equal(m.card4.buyNext[1].estCostCents, 1080);
 
-  assert.equal(m.card4.totalEstBuyCents, 3312);
+  assert.equal(m.card4.totalEstBuyCents, 3780);
   assert.equal(m.card4.cashCents, 54854);
   assert.equal(m.card4.cashShortfall, false);
   assert.equal(m.card4.showCashFooter, true);
@@ -314,7 +314,7 @@ test('Scenario 1 (7d This week): active crisis, two-tier stock, busy-work, and s
   assert.deepEqual(m.card3.top3.map(r => r.name), [NAMES.pGra, NAMES.pPeq, NAMES.pMini]);
   assert.deepEqual(m.card3.top3.map(r => r.hourlyCents), [2234, 1270, 790]);
   assert.deepEqual(m.card3.top3.map(r => r.barPct), [100, 57, 35]);
-  assert.deepEqual(m.card3.top3.map(r => r.payBarTone), ['green', 'blue', 'red']);
+  assert.deepEqual(m.card3.top3.map(r => r.payBarTone), ['green', 'avg', 'red']);
   assert.deepEqual(m.card3.top3.map(r => r.stockTone), ['red', 'amber', 'green']);
   assert.deepEqual(m.card3.top3.map(r => r.finishedStock), [0, 2, 8]);
   assert.deepEqual(m.card3.top3.map(r => r.busyWork), [false, false, true]);
@@ -465,8 +465,8 @@ test('Edge (b): 1 of 3 products timeKnown:false -> Card 3 hides hairline, neutra
   const alpha = m.card3.top3.find(x => x.name === 'Alpha');
   const beta = m.card3.top3.find(x => x.name === 'Beta');
   const gamma = m.card3.top3.find(x => x.name === 'Gamma');
-  assert.equal(alpha.payBarTone, 'blue');
-  assert.equal(beta.payBarTone, 'blue');
+  assert.equal(alpha.payBarTone, 'avg');
+  assert.equal(beta.payBarTone, 'avg');
   assert.equal(gamma.hourlyCents, null);
   assert.equal(gamma.barPct, 0);
   assert.equal(gamma.payBarTone, 'neutral');

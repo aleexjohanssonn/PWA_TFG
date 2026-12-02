@@ -21,6 +21,31 @@
   const formatQty = q => !Number.isFinite(q) ? '0' : String(Math.round(q * 100) / 100);
   const formatMoney = c => !Number.isFinite(c) ? '$0.00' : (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
   const median = vals => { if (!vals.length) return 0; const s = vals.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+  const hsl = (h, s, l) => `hsl(${h},${s}%,${l}%)`;
+  function roundBuyQty(need, unit) {
+    if (!Number.isFinite(need) || need <= 0) return 0;
+    const stepUp = s => r6(Math.ceil(r6(need / s)) * s);
+    if (unit === 'unidades') return need <= 25 ? Math.ceil(need) : need <= 100 ? stepUp(5) : stepUp(10);
+    if (unit === 'gramos') return need < 1 ? Math.max(0.1, stepUp(0.1)) : need < 10 ? Math.ceil(need) : need < 50 ? stepUp(5) : need < 100 ? stepUp(25) : need < 500 ? stepUp(50) : stepUp(100);
+    return need < 0.1 ? Math.max(0.01, stepUp(0.01)) : need < 1 ? stepUp(0.1) : need < 5 ? stepUp(0.5) : need < 25 ? Math.ceil(need) : stepUp(5);
+  }
+  function hourlyBarColor(hourlyCents, avg) {
+    if (hourlyCents === null) return null;
+    if (hourlyCents <= 0) return hsl(0, 68, 50);
+    if (!avg || avg <= 0) return hsl(92, 34, 52);
+    const ratio = hourlyCents / avg;
+    const stops = [[0.45, 0, 68, 50], [0.85, 45, 72, 47], [1.0, 92, 34, 52], [1.5, 148, 70, 34]];
+    if (ratio <= stops[0][0]) return hsl(stops[0][1], stops[0][2], stops[0][3]);
+    for (let i = 1; i < stops.length; i++) {
+      if (ratio <= stops[i][0]) {
+        const [r0, h0, s0, l0] = stops[i - 1], [r1, h1, s1, l1] = stops[i];
+        const t = (ratio - r0) / (r1 - r0);
+        return hsl(lerp(h0, h1, t), lerp(s0, s1, t), lerp(l0, l1, t));
+      }
+    }
+    return hsl(148, 70, 34);
+  }
 
   function computeResumenModel(state, Core, opts) {
     const o = opts || {}, periodDays = o.periodDays === 'all' ? 'all' : o.periodDays === 30 ? 30 : 7;
@@ -113,16 +138,17 @@
       if (!acc.size) return emptyRank('none', []);
       const rows = [...acc.values()].map(r => {
         const finishedStock = Core.stock(state, r.productId), timeState = r.incomplete ? 'incomplete' : r.seconds ? 'complete' : 'zero_recorded';
-        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'blue', busyWork:false, barPct:0, isNegative:false};
+        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'avg', payBarColor:null, busyWork:false, barPct:0, isNegative:false};
       });
       if (rows.length === 1) return emptyRank('one_more', rows);
       const medSec = median(rows.map(r => r.seconds)), hasAvg = avg !== null && avg > 0;
       const lo = hasAvg ? Math.round(0.75 * avg) : 0, hi = hasAvg ? Math.round(1.10 * avg) : 0;
       for (const r of rows) {
-        if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'blue';
+        r.payBarColor = hourlyBarColor(r.hourlyCents, hasAvg ? avg : null);
+        if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'avg';
         else if (r.hourlyCents === null) r.payBarTone = 'neutral';
         else if (r.netCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
-        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'blue';
+        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'avg';
       }
       rows.sort((a, b) => {
         if (mtr === 'hourly') {
@@ -200,8 +226,8 @@
             pendingCovered = true; tone = 'info'; buyQty = null; estCostCents = null;
           } else {
             const uncoveredNeed = Math.max(0, r6(rawNeed - pendingQty));
-            buyQty = uncoveredNeed > 0 ? (uncoveredNeed < 0.1 ? Math.max(0.01, Math.round(uncoveredNeed * 100) / 100) : Math.round(uncoveredNeed * 10) / 10) : 0;
-            estCostCents = uc !== null && uncoveredNeed > 0 ? Math.round(uncoveredNeed * uc) : null;
+            buyQty = roundBuyQty(uncoveredNeed, m.unit);
+            estCostCents = uc !== null && buyQty > 0 ? Math.round(buyQty * uc) : null;
           }
         }
         buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, pendingQty, pendingCovered, awaitingDelivery, daysLeft, buyQty, estCostCents, tone});
@@ -385,7 +411,8 @@
           : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);
         const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:r.unitsSold, hours:formatHours(r.seconds)});
         const stTag = r.finishedStock <= 0 ? bdg('red', tx('Sin stock')) : bdg(r.stockTone, tx('{qty} listos', {qty:r.finishedStock}));
-        return `<li class="resumen-p-row"><div class="resumen-p-top"><span class="item-nombre">#${i + 1} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="width:${r.barPct}%"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
+        const barStyle = `width:${r.barPct}%${metric === 'hourly' && r.payBarColor ? `;background:${r.payBarColor}` : ''}`;
+        return `<li class="resumen-p-row"><div class="resumen-p-top"><span class="item-nombre">#${i + 1} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
       }).join('')}</ol>`;
     }
     const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
@@ -393,5 +420,5 @@
     return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${periodBar}${html2}${html3}`;
   }
 
-  return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, escapeHtml, ICONS};
+  return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, roundBuyQty, hourlyBarColor, escapeHtml, ICONS};
 });

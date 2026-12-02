@@ -14,8 +14,11 @@
 .resumen-tone-amber,.resumen-row-amber { border-left-color:var(--naranja); }
 .resumen-tone-green { border-left-color:var(--verde); }
 .resumen-row-info { border-left-color:var(--azul); }
-.resumen-obs { margin:0 0 8px; font-size:.94rem; line-height:1.45; }
-.resumen-act { margin:0; font-size:.92rem; font-weight:800; line-height:1.45; }
+.resumen-obs { margin:0 0 10px; font-size:.94rem; line-height:1.45; }
+.resumen-act { margin:0; padding:10px 12px; border-radius:10px; background:var(--azul-claro); font-size:.92rem; font-weight:800; line-height:1.45; }
+.resumen-tone-red .resumen-act { background:var(--rojo-claro); }
+.resumen-tone-amber .resumen-act { background:var(--naranja-claro); }
+.resumen-tone-green .resumen-act { background:var(--verde-claro); }
 .resumen-sec { font-size:.78rem; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:var(--gris-medio); margin:12px 0 8px; }
 .resumen-list,.resumen-flows { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
 .resumen-flows { gap:10px; margin:10px 0; }
@@ -62,6 +65,7 @@
 .resumen-bar-amber { background:var(--naranja); }
 .resumen-bar-red { background:var(--rojo); }
 .resumen-bar-blue { background:var(--azul); }
+.resumen-bar-avg { background:hsl(92,34%,52%); }
 .resumen-bar-neutral { background:#9aa5b1; }
 .resumen-bar-neg { width:3px !important; background:var(--rojo); }
 .resumen-avg-row { position:relative; height:30px; margin-bottom:2px; }
@@ -75,6 +79,7 @@
 
 #view-summary .card { margin-bottom:14px; }
 #view-summary .btn { margin-top:0; }
+#view-summary .resumen-c1 .btn { margin-top:10px; }
 
 /* Sales performance and cash movements are different measures. */
 .resumen-period-scope { margin:0 0 6px;font-size:.78rem;color:var(--gris-medio); }

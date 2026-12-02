@@ -28,7 +28,7 @@ test('integration: pending order is unavailable for production, covers restockin
  // Partial pending order (1 kg < 1.56 kg need): last agreed cost ($50/kg, even unpaid) estimates only uncovered remainder (0.5556 kg)
  const partial=r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:1,payment:50,paid:false,received:false});
  const xPart=model(r.state),wPart=xPart.card4.buyNext[0];
- assert.equal(wPart.qty,0);assert.equal(wPart.pendingQty,1);assert.equal(wPart.pendingCovered,false);assert.equal(wPart.tone,'red');assert.equal(wPart.buyQty,0.6);assert.equal(wPart.estCostCents,2778);assert.equal(xPart.cashCents,5000);
+ assert.equal(wPart.qty,0);assert.equal(wPart.pendingQty,1);assert.equal(wPart.pendingCovered,false);assert.equal(wPart.tone,'red');assert.equal(wPart.buyQty,0.6);assert.equal(wPart.estCostCents,3000);assert.equal(xPart.cashCents,5000);
  assert.throws(()=>C.apply(r.state,'produce',{productId:p.id,qty:1,minutes:30,materials:[{materialId:buy.materialId,qty:1}]}),'pending material must remain unavailable for production');
  // Additional 4 kg pending (total 5 kg >= 1.56 kg need): fully covered, excluded from cost/shortfall and Card 1 Buy now
  r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:4,payment:200,paid:false,received:false});
@@ -39,7 +39,7 @@ test('integration: pending order is unavailable for production, covers restockin
  r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0},1);
  const xEmpty=model(r.state);assert.equal(xEmpty.card4.makeNext[0].materialStatus,'pending');assert.equal(xEmpty.card4.buyNext[0].pendingCovered,true);
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
- const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$27.78)')&&htmlPart.includes('Delivery pending: 1 kg'));
+ const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$30.00)')&&htmlPart.includes('Delivery pending: 1 kg'));
  const htmlFull=R.renderResumenHTML(xFull,L);assert.ok(htmlFull.includes('Delivery pending')&&htmlFull.includes('Delivery pending: 5 kg')&&!htmlFull.includes('Buy ~'));
  assert.ok(partial.id);
 });
@@ -153,7 +153,7 @@ test('compat fix: pending deliveries with insufficient history do not trigger un
  r2.run('purchase',{name:'Wax',unit:'kg',qty:1,payment:10,received:false,paid:true},1);
  const x2=model(r2.state);assert.equal(x2.card4.buyNext[0].pendingCovered,false);assert.equal(x2.card4.buyNext[0].awaitingDelivery,true);assert.equal(x2.card4.buyNext[0].tone,'info');assert.notEqual(x2.card1.code,'P1_BUY_FALLBACK');
 });
-test('presentation: neutral blue normal-tier bar on Card 3 retains amber low-stock badge',()=>{
+test('presentation: continuous performance gradient bar on Card 3 replaces blue normal bar and retains amber low-stock badge',()=>{
  const r=runner(),pHigh=r.run('product',{name:'High'}),pMid=r.run('product',{name:'Mid'}),pLow=r.run('product',{name:'Low'});
  r.run('produce',{productId:pHigh.id,qty:5,minutes:60,noMaterials:true,materials:[]},2);
  r.run('produce',{productId:pMid.id,qty:3,minutes:60,noMaterials:true,materials:[]},2); // 1 sold -> 2 ready (amber stock)
@@ -162,10 +162,10 @@ test('presentation: neutral blue normal-tier bar on Card 3 retains amber low-sto
  r.run('sell',{productId:pMid.id,qty:1,payment:18,minutes:0},1);  // $54/h (near avg)
  r.run('sell',{productId:pLow.id,qty:2,payment:8,minutes:0},1);   // $20/h
  const x=model(r.state),mid=x.card3.top3.find(row=>row.name==='Mid');
- assert.equal(mid.payBarTone,'blue');assert.equal(mid.stockTone,'amber');
+ assert.equal(mid.payBarTone,'avg');assert.ok(mid.payBarColor&&mid.payBarColor.startsWith('hsl('));assert.equal(mid.stockTone,'amber');
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
  const html=R.renderResumenHTML(x,L);
- assert.ok(html.includes('resumen-bar-blue')&&html.includes('badge-alerta')&&html.includes('2 ready'));
+ assert.ok(html.includes('resumen-bar-avg')&&html.includes(`background:${mid.payBarColor}`)&&!html.includes('resumen-bar-blue')&&html.includes('badge-alerta')&&html.includes('2 ready'));
 });
 test('presentation: History rename and cumulative Recorded cash balance placement on Home & Summary (above sticky toggle)',()=>{
  const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'../task-based');

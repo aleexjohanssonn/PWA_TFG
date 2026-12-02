@@ -371,14 +371,14 @@ test('S5 (Pending deliveries): full coverage, partial coverage, blocked producti
   const essRow = mPart.card4.buyNext.find(x => x.materialId === ess.materialId);
   assert.equal(oilRow.pendingCovered, false);
   assert.equal(oilRow.pendingQty, 1);
-  assert.equal(oilRow.buyQty, 1.8);
-  assert.equal(oilRow.estCostCents, 2160); // 1.8 * $12/L
+  assert.equal(oilRow.buyQty, 2);
+  assert.equal(oilRow.estCostCents, 2400); // 2 L * $12/L
   assert.equal(essRow.pendingCovered, true);
   assert.equal(essRow.tone, 'info');
   assert.equal(essRow.buyQty, null);
   assert.equal(essRow.estCostCents, null);
-  assert.equal(mPart.card4.totalEstBuyCents, 2160, 'Fully covered essence excluded from totalEstBuyCents');
-  assert.ok(hPart.en.includes('Buy ~1.8 litres more (~$21.60)'));
+  assert.equal(mPart.card4.totalEstBuyCents, 2400, 'Fully covered essence excluded from totalEstBuyCents');
+  assert.ok(hPart.en.includes('Buy ~2 litres more (~$24.00)'));
   assert.ok(hPart.en.includes('Delivery pending: 3 litres'));
   assert.equal(mPart.card1.code, 'P1_BUY_NOW');
   assert.equal(mPart.card1.material, 'Aceite de oliva');
@@ -768,4 +768,47 @@ test('visual polish: light Avg pill clamped 16..84% with exact hairline stem & m
   const out = assertCleanHtml(m, 'Visual Avg Pill');
   assert.ok(out.en.includes('class="resumen-avg-pill" style="left:84%"'), 'Pill clamps to 84% near right edge');
   assert.ok(out.en.includes('class="resumen-avg-stem" style="left:100%"'), 'Stem aligns to exact hairlinePct (100%)');
+  // QA-1: Card 1 urgency-tinted Next step callout box rules exist in summary.css
+  assert.ok(css.includes('.resumen-tone-red .resumen-act') && css.includes('var(--rojo-claro)'));
+  assert.ok(css.includes('.resumen-tone-amber .resumen-act') && css.includes('var(--naranja-claro)'));
+  assert.ok(css.includes('.resumen-tone-green .resumen-act') && css.includes('var(--verde-claro)'));
+});
+
+test('QA-2 & QA-3: scale-aware buy rounding across all units and continuous Card 3 HSL performance gradient', () => {
+  // Discrete unidades: always whole integers >= 1, scaling up smoothly
+  assert.equal(Resumen.roundBuyQty(0.2, 'unidades'), 1);
+  assert.equal(Resumen.roundBuyQty(1.5, 'unidades'), 2);
+  assert.equal(Resumen.roundBuyQty(5.5, 'unidades'), 6);
+  assert.equal(Resumen.roundBuyQty(25, 'unidades'), 25);
+  assert.equal(Resumen.roundBuyQty(26, 'unidades'), 30);
+  assert.equal(Resumen.roundBuyQty(105, 'unidades'), 110);
+
+  // Grams: never rounds low usage to 0; 10 g stays 10 g; 155 g rounds cleanly to 200 g
+  assert.equal(Resumen.roundBuyQty(0.05, 'gramos'), 0.1);
+  assert.equal(Resumen.roundBuyQty(0.1, 'gramos'), 0.1);
+  assert.equal(Resumen.roundBuyQty(3.2, 'gramos'), 4);
+  assert.equal(Resumen.roundBuyQty(10, 'gramos'), 10);
+  assert.equal(Resumen.roundBuyQty(12, 'gramos'), 15);
+  assert.equal(Resumen.roundBuyQty(60, 'gramos'), 75);
+  assert.equal(Resumen.roundBuyQty(100, 'gramos'), 100);
+  assert.equal(Resumen.roundBuyQty(155, 'gramos'), 200);
+  assert.equal(Resumen.roundBuyQty(620, 'gramos'), 700);
+
+  // Continuous kg / litros / metros: preserves tiny decimals without zeroing, rounds larger amounts cleanly
+  assert.equal(Resumen.roundBuyQty(0.004, 'kg'), 0.01);
+  assert.equal(Resumen.roundBuyQty(0.035, 'kg'), 0.04);
+  assert.equal(Resumen.roundBuyQty(0.5556, 'kg'), 0.6);
+  assert.equal(Resumen.roundBuyQty(1.2, 'litros'), 1.5);
+  assert.equal(Resumen.roundBuyQty(1.8, 'litros'), 2);
+  assert.equal(Resumen.roundBuyQty(6.2, 'metros'), 7);
+  assert.equal(Resumen.roundBuyQty(27, 'metros'), 30);
+
+  // Card 3 HSL performance gradient landmarks
+  assert.equal(Resumen.hourlyBarColor(null, 1000), null);
+  assert.equal(Resumen.hourlyBarColor(-500, 1000), 'hsl(0,68%,50%)');
+  assert.equal(Resumen.hourlyBarColor(400, 1000), 'hsl(0,68%,50%)');     // far below avg -> strong red
+  assert.equal(Resumen.hourlyBarColor(850, 1000), 'hsl(45,72%,47%)');    // slightly below avg -> warm yellow
+  assert.equal(Resumen.hourlyBarColor(1000, 1000), 'hsl(92,34%,52%)');   // right at avg -> desaturated yellow-green
+  assert.equal(Resumen.hourlyBarColor(1500, 1000), 'hsl(148,70%,34%)');  // far above avg -> strong green
+  assert.equal(Resumen.hourlyBarColor(2200, 1000), 'hsl(148,70%,34%)');  // clamped strong green
 });
