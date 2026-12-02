@@ -153,3 +153,42 @@ test('compat fix: pending deliveries guard in <7d fallback mode (covered suppres
  r2.run('purchase',{name:'Wax',unit:'kg',qty:1,payment:10,received:false,paid:true},1);
  const x2=model(r2.state);assert.equal(x2.card4.buyNext[0].pendingCovered,false);assert.equal(x2.card4.buyNext[0].tone,'red');assert.equal(x2.card1.code,'P1_BUY_FALLBACK');
 });
+test('presentation: neutral blue normal-tier bar on Card 3 retains amber low-stock badge',()=>{
+ const r=runner(),pHigh=r.run('product',{name:'High'}),pMid=r.run('product',{name:'Mid'}),pLow=r.run('product',{name:'Low'});
+ r.run('produce',{productId:pHigh.id,qty:5,minutes:60,noMaterials:true,materials:[]},2);
+ r.run('produce',{productId:pMid.id,qty:3,minutes:60,noMaterials:true,materials:[]},2); // 1 sold -> 2 ready (amber stock)
+ r.run('produce',{productId:pLow.id,qty:10,minutes:120,noMaterials:true,materials:[]},2);
+ r.run('sell',{productId:pHigh.id,qty:1,payment:30,minutes:0},1); // $150/h
+ r.run('sell',{productId:pMid.id,qty:1,payment:18,minutes:0},1);  // $54/h (near avg)
+ r.run('sell',{productId:pLow.id,qty:2,payment:8,minutes:0},1);   // $20/h
+ const x=model(r.state),mid=x.card3.top3.find(row=>row.name==='Mid');
+ assert.equal(mid.payBarTone,'blue');assert.equal(mid.stockTone,'amber');
+ const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
+ const html=R.renderResumenHTML(x,L);
+ assert.ok(html.includes('resumen-bar-blue')&&html.includes('badge-alerta')&&html.includes('2 ready'));
+});
+test('presentation: History rename and cumulative Recorded cash balance placement on Home & Summary (above sticky toggle)',()=>{
+ const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'../task-based');
+ const htmlFile=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ const appFile=fs.readFileSync(path.join(root,'app.js'),'utf8');
+ assert.ok(!htmlFile.includes('Caja e historial'),'index.html must rename Caja e historial to Historial');
+ assert.ok(htmlFile.includes('aria-label="Historial"')&&htmlFile.includes('>Historial</button>'));
+ assert.ok(htmlFile.includes('id="home-cash"'),'Home keeps recorded balance card');
+ assert.ok(!htmlFile.includes('id="cash-total"'),'History removes duplicate headline balance card');
+ assert.ok(htmlFile.includes('id="recurring-due"')&&htmlFile.includes('id="history-list"')&&htmlFile.includes('id="storage-help"'),'History retains due reminders, list and backup');
+ assert.ok(!appFile.includes("'Caja e historial'"),'app.js page titles use Historial');
+ // Summary places cumulative balance card above sticky toggle, invariant across 7d & 30d
+ const r=runner(),p=r.run('product',{name:'Candle'});
+ r.run('produce',{productId:p.id,qty:5,minutes:60,noMaterials:true,materials:[]},20);
+ r.run('sell',{productId:p.id,qty:1,payment:40,minutes:0},15);
+ r.run('expense',{name:'Old rent',payment:10,paidDate:'2026-11-15'});
+ r.run('sell',{productId:p.id,qty:1,payment:25,minutes:0},1);
+ const m7=R.computeResumenModel(r.state,C,{nowMs:NOW,periodDays:7});
+ const m30=R.computeResumenModel(r.state,C,{nowMs:NOW,periodDays:30});
+ assert.equal(m7.cashCents,5500);assert.equal(m30.cashCents,5500);assert.equal(m7.incomingCents,6500);assert.equal(m7.outgoingCents,1000);
+ const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
+ const out=R.renderResumenHTML(m7,L);
+ const i4=out.indexOf('resumen-c4'),iBal=out.indexOf('resumen-balance'),iToggle=out.indexOf('resumen-period-bar'),i2=out.indexOf('resumen-c2');
+ assert.ok(i4<iBal&&iBal<iToggle&&iToggle<i2,'Balance card must sit between Card 4 and sticky toggle');
+ assert.ok(out.includes('Recorded cash balance')&&out.includes('All-time total')&&out.includes('$55.00'));
+});

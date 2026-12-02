@@ -61,7 +61,7 @@
       else if (s.productId) soldIds.add(s.productId);
     }
 
-    const {cashCents} = Core.totals(state);
+    const {incomingCents, outgoingCents, cashCents} = Core.totals(state);
     const resaleOnly = id => batches.some(e => e.row.productId === id && e.row.source === 'resale') && !batches.some(e => e.row.productId === id && e.row.source !== 'resale');
     const unitCost = m => m.qty > 0 ? m.valueCents / m.qty : (lastBuy.has(m.id) ? (lastBuy.get(m.id).costCents ?? lastBuy.get(m.id).paymentCents) / lastBuy.get(m.id).qty : null);
 
@@ -121,7 +121,7 @@
         if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'blue';
         else if (r.hourlyCents === null) r.payBarTone = 'neutral';
         else if (r.netCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
-        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'amber';
+        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'blue';
       }
       rows.sort((a, b) => {
         if (mtr === 'hourly') {
@@ -256,7 +256,7 @@
     const card4 = actions(), card1 = coach(w2, w3, card4);
     const {curSales: _s, ...card2} = a2;
     const includesResale = batches.some(e => e.row.source === 'resale');
-    return {periodDays, metric, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
+    return {periodDays, metric, incomingCents, outgoingCents, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
   }
 
   const BADGE = {red:['badge-agotado',ICONS.urgent], amber:['badge-alerta',ICONS.attention], green:['badge-ok',ICONS.ok], info:['resumen-badge-info',ICONS.info], clock:['badge-agotado',ICONS.clock]};
@@ -277,7 +277,7 @@
     P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Últimos 30 días abajo o registra una nueva venta.'],
     P4_PERIOD_DROP: ['Tu resultado tras costes de productos bajó un {pct}% frente al periodo anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
     P4_TOP_PRODUCT: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
-    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Caja e historial para ver tu rendimiento de ventas por hora.']
+    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Historial para ver tu rendimiento de ventas por hora.']
   };
   const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
 
@@ -335,6 +335,10 @@
     }
     const html4 = card('resumen-c4', 'Qué fabricar y comprar', c4.allClear ? bdg('green', tx('Bien')) : '', body4);
 
+    // Cumulative recorded cash balance (all-time, Zone 1 above sticky period toggle)
+    const balTone = model.cashCents < 0 ? 'red' : 'green';
+    const htmlBal = `<section class="card resumen-card resumen-balance" aria-label="${tx('Saldo de caja registrado')}"><div class="resumen-head"><h2 class="card-titulo">${tx('Saldo de caja registrado')}</h2><span class="resumen-alltime">${tx('Total acumulado')}</span></div><div class="resumen-bal-val resumen-val-${balTone}">${formatMoney(model.cashCents)}</div><p class="resumen-bal-formula">${tx('Ventas − (compras + gastos)')}</p><div class="resumen-bal-stats"><div class="resumen-kpi-box"><span>${tx('Entró')}</span><strong class="resumen-val-green">${formatMoney(model.incomingCents)}</strong></div><div class="resumen-kpi-box"><span>${tx('Salió')}</span><strong class="resumen-val-red">${formatMoney(model.outgoingCents)}</strong></div></div></section>`;
+
     // Sticky period toggle (governs Cards 2 & 3 only)
     const periodBar = `<div class="resumen-period-bar"><p class="resumen-period-scope">${tx('Periodo de ventas y pagos')}</p><div class="resumen-seg" role="group" aria-label="${tx('Últimos 7 días')} / ${tx('Últimos 30 días')}">${segBtn('period', 7, period === 7, 'Últimos 7 días')}${segBtn('period', 30, period === 30, 'Últimos 30 días')}</div></div>`;
 
@@ -348,7 +352,7 @@
         : c2.timeState === 'incomplete' ? bdg('info', tx('Tiempo incompleto'))
         : `<span class="resumen-muted">${tx('Sin duración registrada')}</span>`;
       const infoBox = c2.timeState === 'incomplete'
-        ? `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Caja e historial')}</button></div>` : '';
+        ? `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Historial')}</button></div>` : '';
       body2 = `<div class="resumen-kpi-lbl">${tx('Resultado tras costes de productos')}</div><div class="resumen-kpi-val resumen-val-${c2.status}">${formatMoney(c2.netCents)}</div>`
         + (c2.deltaPct !== null ? `<div class="resumen-delta">${tx('{delta} vs. periodo anterior', {delta:(c2.deltaPct > 0 ? '+' : '') + c2.deltaPct + '%'})}</div>` : '')
         + `<div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo asignado a estas ventas')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div>${hourlyButton(payVal)}</div>`
@@ -380,7 +384,7 @@
     }
     const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
 
-    return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${periodBar}${html2}${html3}`;
+    return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${htmlBal}${periodBar}${html2}${html3}`;
   }
 
   return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, escapeHtml, ICONS};

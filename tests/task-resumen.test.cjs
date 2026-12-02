@@ -314,7 +314,8 @@ test('Scenario 1 (7d This week): active crisis, two-tier stock, busy-work, and s
   assert.deepEqual(m.card3.top3.map(r => r.name), [NAMES.pGra, NAMES.pPeq, NAMES.pMini]);
   assert.deepEqual(m.card3.top3.map(r => r.hourlyCents), [2234, 1270, 790]);
   assert.deepEqual(m.card3.top3.map(r => r.barPct), [100, 57, 35]);
-  assert.deepEqual(m.card3.top3.map(r => r.payBarTone), ['green', 'amber', 'red']);
+  assert.deepEqual(m.card3.top3.map(r => r.payBarTone), ['green', 'blue', 'red']);
+  assert.deepEqual(m.card3.top3.map(r => r.stockTone), ['red', 'amber', 'green']);
   assert.deepEqual(m.card3.top3.map(r => r.finishedStock), [0, 2, 8]);
   assert.deepEqual(m.card3.top3.map(r => r.busyWork), [false, false, true]);
 
@@ -567,13 +568,14 @@ test('HTML smoke (Scenario 1, EN & ES): 1->4->toggle->2->3 order, Phase 4B rules
   assert.ok(!/\b(unidades|gramos|litros|metros)\b/.test(en), 'No raw Spanish unit codes in EN output');
   assert.ok(!en.includes('$-'), 'No $- negative formatting');
 
-  // Exact DOM order: Card 1 -> Card 4 -> Sticky Period Toggle -> Card 2 -> Card 3
+  // Exact DOM order: Card 1 -> Card 4 -> Recorded cash balance -> Sticky Period Toggle -> Card 2 -> Card 3
   const i1 = en.indexOf('resumen-c1');
   const i4 = en.indexOf('resumen-c4');
+  const iBal = en.indexOf('resumen-balance');
   const iBar = en.indexOf('resumen-period-bar');
   const i2 = en.indexOf('resumen-c2');
   const i3 = en.indexOf('resumen-c3');
-  assert.ok(i1 > -1 && i1 < i4 && i4 < iBar && iBar < i2 && i2 < i3, 'Cards must render in 1->4->toggle->2->3 order');
+  assert.ok(i1 > -1 && i1 < i4 && i4 < iBal && iBal < iBar && iBar < i2 && i2 < i3, 'Cards must render in 1->4->balance->toggle->2->3 order');
 
   // Card 4 partial reassurance & localized units
   assert.ok(en.includes('All other products and materials have sufficient stock.'));
@@ -618,11 +620,11 @@ test('HTML smoke (Scenarios 2, 3, 4 & blank zero time): P3_COST_SHIFT, cold star
   assert.ok(h3En.includes('data-resumen-nav="home"') && h3En.includes('Go to Home'));
   assert.ok(h3En.includes('Get started'));
 
-  // Scenario 4: Calm blue .alerta-info + Go to Cash and history button
+  // Scenario 4: Calm blue .alerta-info + Go to History button
   const m4 = Resumen.computeResumenModel(buildScenario4().state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
   const h4En = Resumen.renderResumenHTML(m4, I18n);
   assert.ok(h4En.includes('alerta-info resumen-info-box'));
-  assert.ok(h4En.includes('data-resumen-nav="cash"') && h4En.includes('Go to Cash and history'));
+  assert.ok(h4En.includes('data-resumen-nav="cash"') && h4En.includes('Go to History'));
   assert.ok(h4En.includes('Time is missing in 1 of 3 sales.'));
   assert.ok(!/\{\w+\}/.test(h4En));
 
