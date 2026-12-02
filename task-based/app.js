@@ -66,7 +66,7 @@
       if (btn.dataset.view === view || (btn.dataset.view === 'home' && ['production','purchase'].includes(view))) btn.setAttribute('aria-current','page');
       else btn.removeAttribute('aria-current');
     });
-    $('page-title').textContent = {home:f('Mi día de trabajo'),inventory:f('Mi inventario'),production:f('Registrar fabricación'),purchase:f('Registrar compra'),cash:f('Caja e historial'),summary:f('Resumen')}[view];
+    $('page-title').textContent = {home:f('Mi día de trabajo'),inventory:f('Mi inventario'),production:f('Registrar fabricación'),purchase:f('Registrar compra'),cash:f('Historial'),summary:f('Resumen')}[view];
     if (view === 'summary') { syncStickyOffset(); renderSummary(); }
     window.scrollTo({top:0,behavior:'instant'}); $('page-title').focus({preventScroll:true});
   }
@@ -89,7 +89,6 @@
   function title(e) {if(e.kind==='expense')return f('Gasto: ')+e.name+(e.dueDate?' · '+e.dueDate:''); if(e.source==='resale')return f('Compra para revender: ')+e.productName;  return e.kind === 'purchase' ? f('Compra: ')+state.materials.find(m=>m.id===e.materialId).name : (e.kind==='batch'?f('Fabricación: '):f('Venta: '))+e.productName; }
   function renderHistory() {
     const totals = Core.totals(state);
-    $('cash-total').textContent = money(totals.cashCents); $('cash-in').textContent = money(totals.incomingCents); $('cash-out').textContent = money(totals.outgoingCents);
     const eventDate=e=>e.kind==='expense'?e.paidDate+'T12:00:00':e.createdAt;
     const all=[...state.purchases.map(p=>({...p,kind:'purchase'})),...state.batches.map(b=>({...b,kind:'batch'})),...state.sales.map(s=>({...s,kind:'sale'})),...(state.expenses||[]).map(e=>({...e,kind:'expense'}))].filter(e=>!e.cancelled).sort((a,b)=>eventDate(b).localeCompare(eventDate(a))||b.sequence-a.sequence);
     const chosenYear=$('history-year').value;
@@ -427,7 +426,7 @@
     const focused=document.activeElement;
     render();
     syncStickyOffset();
-    $('page-title').textContent={home:f('Mi día de trabajo'),inventory:f('Mi inventario'),production:f('Registrar fabricación'),purchase:f('Registrar compra'),cash:f('Caja e historial'),summary:f('Resumen')}[activeView];
+    $('page-title').textContent={home:f('Mi día de trabajo'),inventory:f('Mi inventario'),production:f('Registrar fabricación'),purchase:f('Registrar compra'),cash:f('Historial'),summary:f('Resumen')}[activeView];
     $('offline-status').textContent=t(offlineMessage);
     for (const prefix of ['purchase','production']) {
       const isEdit=editing?.kind===(prefix==='purchase'?'purchase':'batch');
