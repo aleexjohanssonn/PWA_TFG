@@ -24,7 +24,7 @@
   const duration = seconds => { const h=Math.floor(seconds/3600), m=Math.floor(seconds%3600/60), rest=seconds%60; return [h?h+' h':'',m?m+' min':'',rest?rest+' s':''].filter(Boolean).join(' ') || '0 min'; };
   const date = iso => new Date(iso).toLocaleString(I18n.language, {year:'numeric', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
   let state = Core.empty(), snapshot = null, blocked = false, activeView = 'home', busy = false, productReturn = null, pendingCancel = null, editing = null, pendingEdit = null, toastTimer;
-  let resumenPeriod = 7, resumenMetric = 'hourly';
+  let resumenPeriod = 'all', resumenMetric = 'hourly';
   const cleanForms = new Map();
   let returnToMonthly=false, monthlyReturnDraft=null;
   let cartPickerRequested=false, historyMonth="", historyLimit=5, extraMode=null, extraEditing=null, extraDue=null, pendingAction=null;
@@ -518,7 +518,7 @@
   }
   function renderHourlyExample() {
     const period=Resumen.computeResumenModel(state,Core,{periodDays:resumenPeriod,metric:resumenMetric}).card2;
-    $('hourly-live-example').innerHTML=period.empty?h('<p>Registra una venta para ver aquí un ejemplo con tus datos.</p>'):row(t('Últimos {days} días',{days:resumenPeriod}),t('Periodo seleccionado'))+row(t('Ventas registradas'),money(period.salesInCents))+row(t('Coste de los productos vendidos'),money(period.salesInCents-period.netCents))+row(t('Tiempo asignado a estas ventas'),period.timeState==='incomplete'?t('Tiempo incompleto'):duration(period.attributedSeconds))+row(t('Resultado por hora'),period.avgHourlyCents===null?'—':money(period.avgHourlyCents)+'/h')+h('<p>La caja puede ser negativa porque ya pagaste productos o materiales que todavía no has vendido. Esta cifra por hora solo usa las ventas realizadas y no demuestra que todo el negocio sea rentable.</p>');
+    $('hourly-live-example').innerHTML=period.empty?h('<p>Registra una venta para ver aquí un ejemplo con tus datos.</p>'):row(t('Periodo seleccionado'),resumenPeriod==='all'?t('Todo el tiempo'):t('Últimos {days} días',{days:resumenPeriod}))+row(t('Ventas registradas'),money(period.salesInCents))+row(t('Coste de los productos vendidos'),money(period.salesInCents-period.netCents))+row(t('Tiempo asignado a estas ventas'),period.timeState==='incomplete'?t('Tiempo incompleto'):duration(period.attributedSeconds))+row(t('Resultado por hora'),period.avgHourlyCents===null?'—':money(period.avgHourlyCents)+'/h')+h('<p>La caja puede ser negativa porque ya pagaste productos o materiales que todavía no has vendido. Esta cifra por hora solo usa las ventas realizadas y no demuestra que todo el negocio sea rentable.</p>');
   }
   function returnToHistory() {
     $('history-dialog').close(); detailRecord=null; switchView('cash');
@@ -712,7 +712,7 @@
   $('resumen-root').addEventListener('click',event=>{
     const btn=event.target.closest('button'); if (!btn) return;
     if (btn.hasAttribute('data-resumen-help')) {renderHourlyExample();$('hourly-help-dialog').showModal();}
-    else if (btn.dataset.resumenPeriod) { resumenPeriod=Number(btn.dataset.resumenPeriod)===30?30:7; renderSummary(true);$('resumen-root').querySelector('[data-resumen-period="'+resumenPeriod+'"]').focus({preventScroll:true}); }
+    else if (btn.dataset.resumenPeriod) { resumenPeriod=btn.dataset.resumenPeriod==='all'?'all':Number(btn.dataset.resumenPeriod)===30?30:7; renderSummary(true);$('resumen-root').querySelector('[data-resumen-period="'+resumenPeriod+'"]').focus({preventScroll:true}); }
     else if (btn.dataset.resumenMetric) { resumenMetric=btn.dataset.resumenMetric; renderSummary(true);$('resumen-root').querySelector('[data-resumen-metric="'+resumenMetric+'"]').focus({preventScroll:true}); }
     else if (btn.dataset.resumenNav) guard([activeForm()],()=>switchView(btn.dataset.resumenNav));
   });
