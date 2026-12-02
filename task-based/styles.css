@@ -448,3 +448,7 @@ dialog.modal-caja > form:not(.form-flow) > .btn { margin-top:var(--space-module)
 dialog.modal-caja > form:not(.form-flow) > .btn + .btn { margin-top:var(--space-related); }
 #hourly-help-dialog p { margin-bottom:var(--space-related); }
 #hourly-help-dialog h3 { margin:var(--space-module) 0 var(--space-field); }
+
+/* Inventory action rows own their spacing; standalone button margins must not stretch a neighbour. */
+#view-inventory .item-acciones { align-items:center; }
+#view-inventory .item-acciones > button { margin-top:0;min-height:44px; }
