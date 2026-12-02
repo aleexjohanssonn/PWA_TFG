@@ -12,19 +12,19 @@ The original application provides two versions for different business profiles:
 - **Services profile** (no inventory management):
   https://aleexjohanssonn.github.io/PWA_TFG/servicios/
 
-## Integrated application — v2.27.1
+## Integrated application — v2.28.1
 
 Open the current application:
 
 https://aleexjohanssonn.github.io/PWA_TFG/task-based/
 
-The integrated version combines Alexander Johansson's operational workflows with Sigvard Lindell's Summary and decision-support page. Its four tabs are Home, Inventory, Cash and history, and Summary. It supports material purchases and delivery/payment status, separate batch production, products bought for resale, repeated entry, a multi-product basket, corrections, expenses and monthly reminders, backup/restore, and Spanish/English.
+The integrated version combines Alexander Johansson's operational workflows with Sigvard Lindell's Summary and decision-support page. Its four tabs are Home, Inventory, History, and Summary. It supports material purchases and delivery/payment status, separate batch production, products bought for resale, repeated entry, a multi-product basket, corrections, expenses and monthly reminders, backup/restore, and Spanish/English.
 
-Summary compares products and shows sales performance for the last 7 or 30 days. Its Sales / Expenses bars show recorded receipts and all paid outflows. Earnings after product costs and sales return per hour are separate measures and exclude general expenses and work on unsold goods. They are not overall operating profit.
+Summary offers 7-day, 30-day and All time filters. The combined cash/sales card shows recorded cash change for a selected period, or the cumulative recorded cash balance for All time. The formula is Sales − (purchases + expenses). Its Sales / Expenses bars show recorded receipts and all paid outflows. Sales return per hour and product ranking still use earnings after sold-product costs, excluding general expenses and work on unsold goods. They are not calculated from the cash balance and do not represent overall operating profit.
 
 Records stay in the browser used on each device. GitHub stores the application code, not those business records. Reloading does not clear records. Open online once to cache the app for offline use. The original application and the first batch version remain available separately.
 
-See `task-based/README.md` for data definitions, development history and attribution. Run all developer checks with `node --test tests/*.test.cjs` (140 passing for this release). These checks do not replace user evaluation of the integrated version.
+See `task-based/README.md` for data definitions, development history and attribution. Run all developer checks with `node --test tests/*.test.cjs` (156 passing for this release). These checks do not replace user evaluation of the integrated version.
 
 ## Working together
 
