@@ -1,8 +1,8 @@
 /* Scope and cache are exclusive to this version. Bump RELEASE for asset changes. */
-const RELEASE = 'v2.28.1';
+const RELEASE = 'v2.28.2';
 const CACHE_PREFIX = 'pwa-tfg-tasks:' + self.registration.scope + ':';
 const CACHE = CACHE_PREFIX + RELEASE;
-const APP = ['./', './index.html', './styles.css?v=2.28.1', './summary.css?v=2.28.1', './resumen.js?v=2.28.1', './core.js', './app.js?v=2.28.1', './select-controls.js', './i18n.js?v=2.28.1', './manifest.json', './icon-192.png', './icon-512.png', './fonts/nunito-latin.woff2'];
+const APP = ['./', './index.html', './styles.css?v=2.28.2', './summary.css?v=2.28.2', './resumen.js?v=2.28.2', './core.js', './app.js?v=2.28.2', './select-controls.js', './i18n.js?v=2.28.2', './manifest.json', './icon-192.png', './icon-512.png', './fonts/nunito-latin.woff2'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(APP)).then(() => self.skipWaiting()));
 });

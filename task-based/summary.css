@@ -64,9 +64,10 @@
 .resumen-bar-blue { background:var(--azul); }
 .resumen-bar-neutral { background:#9aa5b1; }
 .resumen-bar-neg { width:3px !important; background:var(--rojo); }
-.resumen-avg-row { position:relative; height:26px; margin-bottom:2px; }
-.resumen-avg-pill { position:absolute; top:0; transform:translateX(-50%); display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:12px; background:var(--gris-oscuro); color:var(--blanco); font-size:.74rem; font-weight:800; white-space:nowrap; }
-.resumen-avg-tick { width:0; height:10px; border-left:2px dashed var(--blanco); }
+.resumen-avg-row { position:relative; height:30px; margin-bottom:2px; }
+.resumen-avg-pill { position:absolute; top:0; transform:translateX(-50%); display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:12px; background:var(--fondo); color:var(--gris-oscuro); border:1px solid var(--gris-borde); font-size:.74rem; font-weight:800; white-space:nowrap; z-index:1; }
+.resumen-avg-tick { width:0; height:10px; border-left:2px dashed var(--gris-oscuro); }
+.resumen-avg-stem { position:absolute; top:22px; bottom:0; border-left:2px dashed var(--gris-oscuro); pointer-events:none; }
 .resumen-hairline { position:absolute; top:-4px; bottom:-4px; border-left:2px dashed var(--gris-oscuro); pointer-events:none; }
 .resumen-p-val { font-size:.9rem; font-weight:900; white-space:nowrap; }
 .resumen-p-meta { flex-wrap:wrap; margin-top:4px; }

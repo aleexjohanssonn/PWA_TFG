@@ -747,3 +747,25 @@ test('i18n completeness: every Spanish string key in resumen.js has an EN entry 
   const missing = [...keys].filter(k => !(k in EN));
   assert.deepEqual(missing, [], `Missing EN translations in i18n.js: ${missing.join(', ')}`);
 });
+
+test('visual polish: light Avg pill clamped 16..84% with exact hairline stem & magnifying-glass Summary tab icon', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const css = fs.readFileSync(path.join(__dirname, '../task-based/summary.css'), 'utf8');
+  const htmlFile = fs.readFileSync(path.join(__dirname, '../task-based/index.html'), 'utf8');
+  assert.ok(css.includes('.resumen-avg-pill') && css.includes('background:var(--fondo)') && css.includes('border:1px solid var(--gris-borde)'));
+  assert.ok(css.includes('.resumen-avg-stem') && css.includes('border-left:2px dashed var(--gris-oscuro)'));
+  assert.ok(htmlFile.includes('data-view="summary"') && htmlFile.includes('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/>'));
+  // Trigger extreme hairlinePct (100% in S3-like case) to confirm pill clamps to 84% while stem stays at exact 100%
+  const r = makeRunner();
+  const p1 = r.run('product', {name: 'Made'}), p2 = r.run('product', {name: 'Resold'});
+  r.run('produce', {productId: p1.id, qty: 5, minutes: 60, noMaterials: true, materials: []});
+  r.run('resale', {productId: p2.id, qty: 5, payment: 5});
+  r.run('sell', {productId: p1.id, qty: 1, payment: 10, minutes: 0});
+  r.run('sell', {productId: p2.id, qty: 1, payment: 45, minutes: 0});
+  const m = Resumen.computeResumenModel(r.state, Core, {nowMs: NOW, periodDays: 7});
+  assert.equal(m.card3.hairlinePct, 100);
+  const out = assertCleanHtml(m, 'Visual Avg Pill');
+  assert.ok(out.en.includes('class="resumen-avg-pill" style="left:84%"'), 'Pill clamps to 84% near right edge');
+  assert.ok(out.en.includes('class="resumen-avg-stem" style="left:100%"'), 'Stem aligns to exact hairlinePct (100%)');
+});

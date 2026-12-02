@@ -377,9 +377,9 @@
     if (c3.empty) {
       body3 = `<p class="item-sub">${tx(c3.reason === 'one_more' ? 'Vende 1 producto distinto más en este periodo para compararlos.' : 'Vende al menos 2 productos distintos para ver cuál rinde mejor.')}</p>`;
     } else {
-      const clampPct = c3.hairlinePct !== null ? Math.max(14, Math.min(86, c3.hairlinePct)) : 50;
+      const clampPct = c3.hairlinePct !== null ? Math.max(16, Math.min(84, c3.hairlinePct)) : 50;
       const line = c3.showHairline ? `<span class="resumen-hairline" style="left:${c3.hairlinePct}%" aria-hidden="true"></span>` : '';
-      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span></div>` : '';
+      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span><span class="resumen-avg-stem" style="left:${c3.hairlinePct}%" aria-hidden="true"></span></div>` : '';
       body3 = `${avgPill}<ol class="resumen-list resumen-p-list">${c3.top3.map((r, i) => {
         const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Sin duración registrada'))
           : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);

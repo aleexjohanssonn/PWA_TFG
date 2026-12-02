@@ -2,19 +2,19 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2.28.1">
+<meta name="app-version" content="2.28.2">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1a9e5c">
 <title>Mi Negocio · Tareas</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=2.28.1">
+<link rel="stylesheet" href="styles.css?v=2.28.2">
 <script src="core.js" defer></script>
-<script src="i18n.js?v=2.28.1" defer></script>
-<link rel="stylesheet" href="summary.css?v=2.28.1">
-<script src="resumen.js?v=2.28.1" defer></script>
-<script src="app.js?v=2.28.1" defer></script>
+<script src="i18n.js?v=2.28.2" defer></script>
+<link rel="stylesheet" href="summary.css?v=2.28.2">
+<script src="resumen.js?v=2.28.2" defer></script>
+<script src="app.js?v=2.28.2" defer></script>
 <script src="select-controls.js" defer></script>
 </head>
 <body>
@@ -64,7 +64,7 @@
 </section>
 <section id="view-summary" class="view" aria-label="Resumen" hidden><div id="resumen-root"></div></section>
 </main>
-<nav class="nav navigation" aria-label="Navegación principal"><button class="nav-btn" type="button" data-view="home" aria-current="page"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3V10Z"/></svg></span>Inicio</button><button class="nav-btn" type="button" data-view="inventory"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="M3 8v10l9 5 9-5V8M12 13v10M7.5 5.5l9 5"/></svg></span>Inventario</button><button class="nav-btn" type="button" data-view="cash"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span>Historial</button><button class="nav-btn" type="button" data-view="summary"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-3"/></svg></span>Resumen</button></nav>
+<nav class="nav navigation" aria-label="Navegación principal"><button class="nav-btn" type="button" data-view="home" aria-current="page"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3V10Z"/></svg></span>Inicio</button><button class="nav-btn" type="button" data-view="inventory"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="M3 8v10l9 5 9-5V8M12 13v10M7.5 5.5l9 5"/></svg></span>Inventario</button><button class="nav-btn" type="button" data-view="cash"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7"/><path d="M12 7v5l3 2"/></svg></span>Historial</button><button class="nav-btn" type="button" data-view="summary"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></span>Resumen</button></nav>
 </div>
 <dialog class="modal-caja" id="product-dialog" aria-labelledby="product-dialog-title"><form class="form-flow" id="product-form" novalidate><div class="dialog-heading"><button type="button" class="modal-cerrar close" data-close="product-dialog" aria-label="Cerrar">✕</button><h2 id="product-dialog-title">Nuevo producto</h2></div><p class="hint">Usa un nombre por variante. Por ejemplo: Vela 100 g.</p><div class="campo"><label for="product-name">Nombre del producto</label><input id="product-name" maxlength="100" autocomplete="off" required></div><p class="form-error" id="product-error" role="alert"></p><button type="submit" class="btn btn-verde">Crear producto</button></form></dialog>
 <dialog class="modal-caja" id="sale-dialog" aria-labelledby="sale-title"><form class="form-flow" id="sale-form" novalidate><div class="dialog-heading"><button type="button" class="modal-cerrar close" data-close="sale-dialog" aria-label="Cerrar">✕</button><h2 id="sale-title">Registrar venta</h2></div><p class="alerta-info" id="sale-edit-note" hidden>Estás editando una venta. Se actualizarán el saldo y las unidades disponibles.</p><p class="sale-product" id="sale-product-name"></p><p class="availability" id="sale-available"></p><input id="sale-product-id" type="hidden"><div class="campo"><label for="sale-qty">Unidades vendidas</label><input id="sale-qty" type="number" inputmode="numeric" min="1" step="1" required></div><div class="campo"><label for="sale-payment">Total recibido ($)</label><input class="input-verde" id="sale-payment" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Lo que te pagaron en total" required></div><div class="campo"><span class="field-label" id="sale-duration-label">Tiempo adicional de venta</span><input id="sale-minutes" type="number" inputmode="numeric" min="0" step="1" placeholder="0 si no hubo tiempo adicional" hidden><div class="time-parts" role="group" aria-labelledby="sale-duration-label"><div><label for="sale-hours">Horas</label><input id="sale-hours" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div><div><label for="sale-part-min">Minutos</label><input id="sale-part-min" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0"></div></div><p class="field-help">Incluye solo el tiempo de venta. La fabricación ya está registrada. Si lo dejas vacío, se guardan 0 minutos.</p><label class="check-label"><input type="checkbox" id="sale-time-unknown"><span>No tengo registrado este tiempo</span></label></div><p class="form-error" id="sale-error" role="alert"></p><button type="submit" class="btn btn-verde">Guardar venta</button></form></dialog>
