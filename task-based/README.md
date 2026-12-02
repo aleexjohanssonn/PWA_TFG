@@ -1,8 +1,43 @@
-# Task-based research version
+# Integrated task-based application
+
+## Current release — v2.27.1, 2 December 2026
+
+The integrated release includes the current operational app and Sigvard Lindell's Summary. Four tabs: Home, Inventory, Cash and history, Summary. The release includes the clearer cash/summary roles and Sales / Expenses payment bars described below. The dated sections are a development history: statements such as "local only" describe those earlier stages.
 
 Local preview: http://127.0.0.1:8081/task-based/
 
 Created 20 November 2026 from the preserved `batch-production/` baseline (`9dfefe9`). Public user-test link: https://aleexjohanssonn.github.io/PWA_TFG/task-based/. Start a local server from the repository root with `python3 -m http.server 8081 --bind 127.0.0.1`.
+
+## Usability simplification — local v2.24.3, 30 November 2026
+
+Researcher-led review following the expanded local iteration; not a new participant result. Three primary tasks remain. Record a purchase offers materials versus finished products for resale. Expenses/backup, onboarding, optional references, advanced filters and backup restore are progressively disclosed with explicit labels. Receipt/payment use separate radio groups and an impact preview. Cash and sales return per hour are visually separate, with /h, exclusions and an honest no-sales state. Due payments and pending purchases have counted expandable queues; active filters have visible status/reset. Relevant form/heading focus, duration grouping and touch targets were improved. The monthly manager returns correctly after its form closes.
+
+Recovery from unreadable saved records now permits previewing/restoring a valid backup while preserving concurrent-change checks and a prior raw snapshot; raw exports are identified as recovery files. This fixes an existing UI block rather than changing the financial model. The core.js file is byte-identical to the preceding iteration. See `outputs/usability-review-2026-11-30.txt` in the research workspace for rationale, sources, trade-offs and verification. Public GitHub Pages remains v2.20.
+
+## Local iteration — v2.21.3, 30 November 2026
+
+This iteration is **local only**. GitHub Pages still serves the v2.20 user-test release. The snapshot in `work/local-iteration-2026-11-30/before/` preserves the preceding local code. These are development changes following I01/P01 feedback and the request for monthly rent; they have not been evaluated in a new participant session.
+
+- Time entry uses separate whole-hour and 0–59-minute fields. Blank known time remains zero; explicitly unknown time still suppresses incomplete hourly values.
+- First-use tasks follow purchasing → production → selling. Material creation/selection, basket selection/addition and the editable nature of another production run are clearer. Record editing is visible above the detail content.
+- Cash/history groups entries by month, filters by year/type, searches optional references and initially shows ten entries. Expense grouping uses its payment date; other records retain their registration date.
+- Material purchases distinguish cost, payment and receipt. Only received quantities enter usable inventory. An order may be unpaid or paid before receipt; full receipt and full payment are confirmed separately and cannot be recorded twice. Partial deliveries, deposits and supplier returns are not supported.
+- Finished products can be bought for resale without inventing a production event. FIFO allocates the acquisition cost to sold units. Such stock is represented by a product entry in `batches` with `source: 'resale'`, no material consumption and zero production time. Purchasing/handling time is outside the current measure.
+- Other paid expenses affect recorded cash. Monthly expense rules are reminders, checked on open/reopening. They do not insert payments in the background. Each due month needs an explicit payment confirmation (with editable amount/date), can be skipped, and can occur only once while active. The first due date anchors the monthly day; shorter months use their last day without permanently shifting the day. Stopping a rule preserves past payments.
+- The hourly card now says **after product costs**: material costs for own production and acquisition costs for resale. It still excludes rent, other overheads, purchasing work and unsold production. Its explanation includes current recorded sales/cost/time and explicitly distinguishes the result from cash and overall profitability.
+- Data/backup offers JSON export, validated restore with preview and a recoverable previous snapshot. Browser-only storage and its limitations remain explicit. A pre-iteration snapshot is retained before the first new write. There is still no cloud sync or user account.
+
+### Data contract for integration
+
+`schemaVersion: 1` and the existing storage key are retained with additive, validated fields. Older snapshots without `expenses` or `recurring` remain readable, are not rewritten merely on load, and receive the optional arrays on the next successful transaction. Older application code does **not** understand the new costs/expenses; use the new core for totals rather than opening extended data in an old release.
+
+- `purchases`: `costCents` (full agreed cost), `paymentCents` (zero or full payment), `status` (`pending`/`received`), optional `expectedDate`, `receivedAt`, `paidAt`, `reference`. Legacy purchases imply received and fully paid. Cancelling an incorrect unused purchase excludes its payment and stock effects.
+- `batches`: own production remains unchanged, with optional `reference`; resale entries additionally carry `source: 'resale'` and `purchaseCents`. Sales allocations still point to these entries using the same FIFO mechanism.
+- `expenses`: description `name`, actual `paymentCents`, `paidDate`, cancellation/revision metadata; scheduled payments additionally have `ruleId` and immutable `dueDate`.
+- `recurring`: description, usual payment amount, `startDate`, `skippedDates` and cancellation flag. `dueExpenses(state, today)` is a pure query. An occurrence is identified by rule ID + due date; creating a reminder never changes cash.
+- `totals(state)` includes actual paid material/resale purchases and non-cancelled expenses. `saleTotals` and `hourlySummary` use sold-product cost and attributed time, not general expenses. Do not equate `netCents` with full business profit.
+
+Verification: 115 automated checks passed (97 retained + 18 new domain cases). Browser checks used isolated fictional records on `localhost:8081`, separate from the normal `127.0.0.1:8081` preview. They covered rent confirmation/reload, independent receipt/payment, resale and mixed sales, 2 h 30 min entry, invalid minutes, backup export/restore, year filtering, ten-record pagination, expense corrections/voiding, languages and narrow-screen editing. This is developer verification, not participant usability evidence.
 
 ## Basket stock limits — v2.18, 21 November 2026
 
@@ -121,3 +156,80 @@ The entire hourly statistic in Cash and history is now a keyboard-accessible but
 
 ## Public test release — v2.20, 23 November 2026
 The Inventory actions are vertically centred with their adjacent headings in English and Spanish. The hourly help added in v2.19 remains included. Open the public task-based URL on each participant's device; business records remain in that browser. No local test records, backups or research documents are part of this release. Developer verification is not participant evaluation.
+
+
+## Self-review refinements — local v2.24.3, 30 November 2026
+
+- Home has green sales, neutral production, and pale red purchase/expense cards. Expenses appear only as a Home action; monthly reminder creation and management are reached from the expense form. Monthly payment confirmations remain in Cash and history.
+- Selecting a basket product adds it immediately, with quantity and price editable on its row. No separate Add product button is required.
+- Short dialogs are centred; long dialogs retain bounded scrolling. Year/type filters align. History has All months and month chips for months containing matching records; these filter records, not financial totals. Data and backup is at the bottom of Cash and history.
+- Select controls retain native form values and add consistent tap-to-toggle lists with arrow/Home/End/type-ahead selection and Escape dismissal. The enhancement is cached offline with the rest of the app. Without that script native selects remain available.
+- Existing calculation/storage rules are unchanged. 115 automatic checks pass; browser interactions, ES/EN, 320/375px layout and draft protection were checked. No new participant evidence is claimed. This remains local and unpublished.
+
+
+### Basket product picker — local v2.24.3
+The empty basket shows Choose a product. After a selection, the picker is hidden and + Add another product appears below the lines. That button reveals and opens the picker; choosing another product hides it again. Removing every line restores the initial picker. Existing sales open with their rows and the same button; focus goes to the first quantity. Calculations and storage rules are unchanged.
+
+
+### Expense return and shorter history — local v2.24.3
+Closing View my monthly expenses returns to the original expense form with its fields and unsaved-change status preserved, including after opening a new monthly reminder from that overview. Reload protection also covers the temporarily suspended expense draft. The single-payment option reads One-time payment / Pago único. History initially shows five records, with five more per click. A real QA Download backup was downloaded and validated as JSON using Core.validate; it includes the current business state. No calculation/storage model changes or publication.
+
+
+### Less visible explanatory text — local v2.24.3
+Removed the research-prototype note, the inventory movement hint and the basket selling-time allocation disclosure. Expense action now uses a wallet/outgoing-arrow symbol. Cash card reads Sales − purchases − expenses; a collapsed explanation sits immediately beneath the hourly figure, before record search/history. Its short explanation specifies recorded receipts/payments and distinguishes cash from the sales hourly return. The visible hourly note is shortened; detailed scope remains accessible by tapping the hourly figure. Both complete explanation paragraphs have exact ES/EN translations to avoid mixed-language partial matches. Core calculations unchanged.
+
+
+### Functional colour and numeric hierarchy — local v2.24.3
+Reviewed Home actions, inventory, cash/hourly cards, history, status queues and forms. Retained existing green sales/red payments, neutral ordinary surfaces, blue navigation/help and textual labels. The sales hourly card now uses the existing pale blue and the same font weight/size as the cash balance (900, 48px; 40px below 360px). Missing-time/no-sales messages retain smaller text. Negative hourly values use dark red. Empty finished-product and material cards gain pale red to reinforce existing zero quantities/disabled sale controls; available product cards are neutral rather than uniformly orange. Pending-order and monthly-payment groups use pale amber to signal an action awaiting confirmation. No financial/storage change.
+
+### Local update 2.24.4 — 1 December 2026
+
+Record removal is labelled Remove and hides cancelled records from history and its filters. Original data remains available in backups for traceability. Expense removal is separated below the details. Confirmed edits return directly to history for all record types. Accounting rules and dependency checks are unchanged.
+
+### Local update 2.24.5 — 1 December 2026
+
+Removal confirmations use Remove record / Yes, remove record / Keep record, including expenses. Expense explanations describe the effect on cash without unrelated sales warnings. Prototype wording and obsolete translations were removed from the application interface; the current local app is the base for integration of the statistics pages.
+
+### Local update 2.24.7 — 1 December 2026
+
+The basket total is displayed as Total: and a calculated amount instead of a locked number input. An incomplete basket shows a dash. Existing currency and historical sale-total preservation are unchanged.
+
+### Local update 2.24.8 — 1 December 2026
+
+Production selection now explains “Making more of the same product? Select it here.” The separate creation action reads “+ Create a new product”, with equivalent Spanish wording. This clarifies reuse; it does not add similar-name detection or merge products.
+
+### Local update 2.24.9 — 1 December 2026
+
+Spacing review separates create-product actions from the next field, restores space after paired purchase inputs, and adds consistent breathing room around basket actions, expense/product secondary buttons, first-use guidance, recurring lists and backup controls. Label-to-input grouping and compact basket/material row alignment are preserved.
+
+### Local update 2.24.10 — 1 December 2026
+
+Material and unknown-time checkboxes share the same text weight and first-line alignment. Numeric-field/label styling no longer stretches the time checkbox or overrides its layout. Applies to production, individual sales and basket sales.
+
+### Local update 2.25.0 — 1 December 2026
+
+Entry forms now use a shared spacing system: 8px inside fields, 12px between related controls and 20px between modules. Product selection/creation and receipt/payment guidance are grouped structurally. Checkbox hit areas stay 44px while their visible text uses the same optical separation as other groups. Card insets, dialog headings, basket rows and record actions follow the same scale. Calculations and stored data are unchanged.
+
+
+### Summary integration — local v2.26.1, 2 December 2026
+
+Integrated Sigvard Lindell's read-only Summary view from Sigge-L/PWA-TFG---Resumen, branch feat/resumen-tab, commit 6eb290fc51f13f6ff9733e99bcef582407c59c7c. The latest local v2.25.0 is the base; its core.js, existing styles.css, storage key and registration workflows are preserved. Summary is the fourth tab; summary.css contains its own original styling and the four-tab navigation fit. Summary uses the same state and BatchCore helpers. It does not write or migrate business records.
+
+Preserved: four cards/sections, priority cascade, rolling 7/30-day comparisons, per-product revenue/unit/hourly rankings, 14-day sales/material-use estimates, thresholds and rounding. The original 15 Summary checks pass against the current core. Compatibility additions: resale payments enter the purchase-flow bar; resale-only products receive restocking guidance rather than manufacturing advice; delayed material payments use paidAt and fallback unit-cost estimates use agreed costCents rather than zero unpaid paymentCents. Resale entries do not extend the manufacturing observation span. Costs and time still belong to sold units; rent and other expenses affect recorded cash, not sales return per hour. This is not operating profit. Current or pending order quantities are not subtracted from restocking suggestions, and supplier lead time is not modelled.
+
+Summary recalculates on entry, relevant writes, language changes and page resume rather than retaining a stale time-window cache. ES/EN terms were merged additively without replacing existing translations. Exact asset URLs in HTML are checked against precache; a version-address mismatch found during offline QA was corrected in v2.26.1.
+
+137 developer checks pass (115 retained + 15 Sigge checks + 7 integration checks). Identical fictional legacy data produced the original values and the same measured Summary styles/geometry; 320px side-by-side cards matched, with no horizontal overflow in checked 320/360px EN layouts and the checked 320px ES layout. Existing main stylesheet and calculation core are byte-identical to the backup. Browser checks covered period/metric switching, language, unsaved-entry protection and cached reopening/navigation/period switching with the local server stopped after the cache fix. The real preview retained cash215 and stock1; no transaction was saved. These are developer checks, not participant validation.
+
+Code/test backup: research workspace outputs/backups/pwa-before-summary-2026-12-02.zip, also unpacked in work/summary-integration-2026-12-02/before/. Review and verification notes: outputs/summary-integration-review-2026-12-02.txt. Integration branch: integration-summary-2026-12-02. Local only; GitHub Pages remains the previous public release.
+
+### Fixed Home order — local v2.26.2, 2 December 2026
+Home actions always remain Sale → Production → Purchase → Expense, including empty/first-use state. Removed the state-dependent reordering and obsolete empty-start styling. The first-use guide remains. 137 existing checks pass; the empty app's order was verified in the browser without saving records.
+
+
+### Clearer Summary and cash roles — local v2.27.1, 2 December 2026
+The aggregate sales return per hour and its help now live only on Summary. Cash and history retains recorded cash, receipts/payments, reminders, retrieval and corrections; individual sale details retain their own attributed figures. Summary uses Sales performance, Earnings after product costs, Sales return per hour and Return/h consistently for the selected rolling window. Its help example reads the selected 7/30-day model rather than all-history totals.
+
+The selectors read Last 7 days / Last 30 days, labelled Period for sales and payments. Stock is explicitly current stock. What to do now and the stock/action list were retained unchanged. Payment bars are separately headed Recorded money in and out and labelled Sales / Expenses. Expenses means all confirmed purchase payments plus other paid expenses (as confirmed by the user), using actual payment dates where recorded, ignoring removed/unpaid entries and unconfirmed reminders. Flows appear even with no sales. These outflows do not change the earnings-after-product-costs or hourly formulas.
+
+140 developer checks passed. Browser checks verified preserved demo cash120, earnings280, hourly350/h and flow totals360/240; removal of the Cash hourly card; selected-window help (7 and30days); EN/ES; period-toggle focus; and no horizontal overflow in reviewed320/360px EN and320px ES iframe layouts. No business records were modified. Latest local build2.27.1; no GitHub publication or participant validation included.

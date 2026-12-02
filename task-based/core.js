@@ -44,7 +44,7 @@
     const minutes=input.minutes===undefined || input.minutes===null || (typeof input.minutes==='string' && !input.minutes.trim()) ? 0 : input.minutes;
     return {seconds:input.timeKnown===false?0:number(minutes,label,0,true)*60,known:input.timeKnown!==false};
   }
-  function empty() { return {schemaVersion: VERSION, nextSequence: 1, products: [], materials: [], purchases: [], batches: [], sales: []}; }
+  function empty() { return {schemaVersion: VERSION, nextSequence: 1, products: [], materials: [], purchases: [], batches: [], sales: [], expenses: [], recurring: []}; }
   function validate(state) {
     const savedNumber = (value, label, min = 0, integer = false) => {
       if (typeof value !== 'number') fail('Un valor guardado no es numérico.');
@@ -52,13 +52,14 @@
     };
     if (!state || state.schemaVersion !== VERSION || !Number.isSafeInteger(state.nextSequence) || state.nextSequence < 1) fail('El formato de los datos no es compatible. No se ha cambiado nada.');
     const ids = new Set();
-    for (const table of ['products', 'materials', 'purchases', 'batches', 'sales']) {
+    for (const table of ['products', 'materials', 'purchases', 'batches', 'sales', ...['expenses','recurring'].filter(key=>state[key]!==undefined)]) {
       if (!Array.isArray(state[table])) fail('Los datos guardados están incompletos.');
       for (const row of state[table]) {
         if (!row || typeof row.id !== 'string' || ids.has(row.id)) fail('Hay un identificador no válido.');
         ids.add(row.id);
         if (!Number.isSafeInteger(row.sequence) || row.sequence < 1 || row.sequence >= state.nextSequence || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) || typeof row.cancelled !== 'boolean') fail('Un registro guardado está incompleto.');
-        if (table === 'products' || table === 'materials') name(row.name);
+        if (table === 'products' || table === 'materials' || table === 'expenses' || table === 'recurring') name(row.name);
+        if (row.reference !== undefined && (typeof row.reference !== 'string' || row.reference.length>100)) fail('Revisa la referencia.');
         if (row.timeKnown !== undefined && (typeof row.timeKnown !== 'boolean' || (row.timeKnown === false && (row.timeSeconds || row.sellingSeconds)))) fail('Revisa si el tiempo está registrado.');
         if (table === 'products' && row.template !== undefined) {
           const recipe = row.template;
@@ -86,10 +87,15 @@
       if (b.remainingQty > b.qty || b.remainingCostCents > b.costCents || b.remainingTimeSeconds > b.timeSeconds || !state.products.some(p => p.id === b.productId)) fail('Una fabricación no es coherente con el stock.');
       if (!Array.isArray(b.consumptions) || b.consumptions.some(c => !state.materials.some(m => m.id === c.materialId))) fail('Falta un material de una fabricación.');
       for (const c of b.consumptions) { savedNumber(c.qty, 'la cantidad consumida'); savedNumber(c.costCents, 'el coste consumido', 0, true); }
-      if (b.consumptions.reduce((sum, c) => sum + c.costCents, 0) !== b.costCents) fail('El coste de fabricación no coincide con los materiales.');
+      if (b.source==='resale' ? (b.consumptions.length || b.timeSeconds || b.timeKnown!==true || !Number.isSafeInteger(b.purchaseCents) || b.purchaseCents!==b.costCents || b.purchaseCents<1) : b.consumptions.reduce((sum, c) => sum + c.costCents, 0) !== b.costCents) fail('El coste de fabricación no coincide con los materiales.');
     }
     for (const p of state.purchases) {
-      savedNumber(p.paymentCents, 'el importe de compra', 1, true); savedNumber(p.qty, 'la cantidad comprada');
+      savedNumber(p.paymentCents, 'el importe de compra', 0, true);
+      if(p.costCents!==undefined) {savedNumber(p.costCents,'el importe de compra',1,true); if(p.paymentCents!==0 && p.paymentCents!==p.costCents) fail('Revisa el pago.');}
+      else if(p.paymentCents<1) fail('Revisa el pago.');
+      if(p.status!==undefined && (typeof p.costCents!=='number'||!['pending','received'].includes(p.status))) fail('Revisa la entrega.');
+      if(p.expectedDate) calendarDate(p.expectedDate);
+      if(p.receivedAt!==undefined) calendarDate(p.receivedAt); savedNumber(p.qty, 'la cantidad comprada');
       if (!state.materials.some(m => m.id === p.materialId)) fail('Falta el material de una compra.');
     }
     for (const s of state.sales) {
@@ -111,12 +117,13 @@
       } else if (b.remainingQty + allocated.reduce((s, a) => s + a.qty, 0) !== b.qty || b.remainingCostCents + allocated.reduce((s, a) => s + a.costCents, 0) !== b.costCents || b.remainingTimeSeconds + allocated.reduce((s, a) => s + a.productionSeconds, 0) !== b.timeSeconds) fail('No coinciden la fabricación y sus ventas.');
     }
     for (const m of state.materials) {
-      const purchases = state.purchases.filter(p => p.materialId === m.id);
+      const purchases = state.purchases.filter(p => p.materialId === m.id && !p.cancelled && p.status!=='pending');
       const consumption = state.batches.filter(b => !b.cancelled).flatMap(b => b.consumptions).filter(c => c.materialId === m.id);
       const expectedQty = roundQty(purchases.reduce((sum, p) => sum + p.qty, 0) - consumption.reduce((sum, c) => sum + c.qty, 0));
-      const expectedCents = purchases.reduce((sum, p) => sum + p.paymentCents, 0) - consumption.reduce((sum, c) => sum + c.costCents, 0);
+      const expectedCents = purchases.reduce((sum, p) => sum + (p.costCents??p.paymentCents), 0) - consumption.reduce((sum, c) => sum + c.costCents, 0);
       if (expectedQty !== m.qty || expectedCents !== m.valueCents) fail('No coinciden las compras y el almacén.');
     }
+    validateExpenses(state);
     return state;
   }
   function event(state, kind) {
@@ -198,6 +205,7 @@
   }
   function editProduction(state, input) {
     const batch = activeRecord(state.batches, input.id, 'El registro de fabricación');
+    if(batch.source==='resale')fail('Revisa la compra.');
     const p = product(state, input.productId);
     if (p.sequence >= batch.sequence) fail('Este producto se creó después de la fabricación.');
     const qty = number(input.qty, 'un número entero de unidades', 1, true);
@@ -229,7 +237,7 @@
     for (const c of batch.consumptions) { const m = state.materials.find(m => m.id === c.materialId); m.qty = roundQty(m.qty + c.qty); m.valueCents += c.costCents; }
     for (const c of consumptions) { const m = state.materials.find(m => m.id === c.materialId); m.qty = roundQty(m.qty - c.qty); m.valueCents -= c.costCents; }
     const costCents = consumptions.reduce((sum,c) => sum+c.costCents, 0);
-    Object.assign(batch, {productId:p.id, productName:p.name, qty, timeSeconds, timeKnown:timing.known, costCents, consumptions, remainingQty:qty, remainingCostCents:costCents, remainingTimeSeconds:timeSeconds});
+    Object.assign(batch, {reference:input.reference===undefined?(batch.reference||''):reference(input.reference),productId:p.id, productName:p.name, qty, timeSeconds, timeKnown:timing.known, costCents, consumptions, remainingQty:qty, remainingCostCents:costCents, remainingTimeSeconds:timeSeconds});
     for (const sale of dependents) {
       revised(sale);
       for (const a of sale.allocations.filter(a => a.batchId === batch.id)) {
@@ -243,13 +251,15 @@
   }
   function editPurchase(state, input) {
     const purchase = activeRecord(state.purchases, input.id, 'El registro de compra');
+    if(purchase.status==='pending'){const qty=quantity(input.qty),costCents=cents(input.payment);revised(purchase);Object.assign(purchase,{qty,costCents,paymentCents:purchase.paymentCents?costCents:0,reference:input.reference===undefined?(purchase.reference||''):reference(input.reference),expectedDate:input.expectedDate?calendarDate(input.expectedDate):''});return purchase;}
+    if(purchase.paymentCents===0)fail('Registra la entrega y el pago antes de corregir esta compra.');
     const material = state.materials.find(m => m.id === purchase.materialId);
     if (state.batches.some(b => !b.cancelled && b.consumptions.some(c => c.materialId === material.id))) fail('Este material ya se utilizó en una fabricación. Esta versión no permite editar la compra para no alterar costes posteriores. Puedes editar la fabricación o la venta desde el historial.');
     const qty = quantity(input.qty), paymentCents = cents(input.payment);
     revised(purchase);
     material.qty = roundQty(material.qty - purchase.qty + qty);
     material.valueCents += paymentCents - purchase.paymentCents;
-    Object.assign(purchase, {qty, paymentCents});
+    Object.assign(purchase, {qty, paymentCents, reference:input.reference===undefined?(purchase.reference||''):reference(input.reference), ...(purchase.costCents!==undefined?{costCents:paymentCents}:{})});
     return purchase;
   }
   // Largest remainders give exact integer totals, with stable row-order tie breaks.
@@ -358,6 +368,7 @@
   function apply(state, command, input) {
     validate(state);
     const next = JSON.parse(JSON.stringify(state));
+    next.expenses ||= []; next.recurring ||= [];
     let result;
     if (command === 'product') {
       const n = name(input.name);
@@ -382,8 +393,10 @@
       let material = chosen || next.materials.find(m => normalize(m.name) === normalize(n));
       if (material && material.unit !== input.unit) fail('Este material usa {unit}. Mantén esa unidad; no se convierten unidades automáticamente.', {unit:material.unit});
       if (!material) { material = {...event(next, 'material'), name: n, unit: input.unit, qty: 0, valueCents: 0}; next.materials.push(material); }
-      material.qty = roundQty(material.qty + qty); material.valueCents += paymentCents;
-      result = {...event(next, 'purchase'), materialId: material.id, qty, paymentCents}; next.purchases.push(result);
+      const received=input.received!==false, paid=input.paid!==false;
+      if(received) {material.qty = roundQty(material.qty + qty); material.valueCents += paymentCents;}
+      result = {...event(next, 'purchase'), materialId: material.id, qty, costCents:paymentCents, paymentCents:paid?paymentCents:0, status:received?'received':'pending', expectedDate:input.expectedDate?calendarDate(input.expectedDate):'', reference:reference(input.reference)};
+      if(received)result.receivedAt=localDate(); next.purchases.push(result);
     } else if (command === 'produce') {
       const p = product(next, input.productId), qty = number(input.qty, 'un número entero de unidades', 1, true);
       const timing = timeInput(input, 'el tiempo total en minutos');
@@ -403,8 +416,24 @@
       }
       for (const c of consumptions) { const m = next.materials.find(m => m.id === c.materialId); m.qty = roundQty(m.qty - c.qty); m.valueCents -= c.costCents; }
       const costCents = consumptions.reduce((sum, c) => sum + c.costCents, 0);
-      result = {...event(next, 'batch'), productId: p.id, productName: p.name, qty, costCents, timeSeconds, timeKnown:timing.known, remainingQty: qty, remainingCostCents: costCents, remainingTimeSeconds: timeSeconds, consumptions};
+      result = {...event(next, 'batch'), productId: p.id, productName: p.name, qty, costCents, timeSeconds, timeKnown:timing.known, remainingQty: qty, remainingCostCents: costCents, remainingTimeSeconds: timeSeconds, consumptions, reference:reference(input.reference)};
       next.batches.push(result);
+    } else if (command === 'resale') {
+      const p=product(next,input.productId),qty=number(input.qty,'un número entero de unidades',1,true),costCents=cents(input.payment);
+      result={...event(next,'batch'),source:'resale',productId:p.id,productName:p.name,qty,costCents,purchaseCents:costCents,timeSeconds:0,timeKnown:true,remainingQty:qty,remainingCostCents:costCents,remainingTimeSeconds:0,consumptions:[],reference:reference(input.reference)};next.batches.push(result);
+    } else if (command === 'cancelPurchase') {
+      result=activeRecord(next.purchases,input.id,'La compra');const m=next.materials.find(m=>m.id===result.materialId);
+      if(result.status!=='pending' && next.batches.some(b=>!b.cancelled&&b.consumptions.some(c=>c.materialId===m.id)))fail('Este material ya se utilizó en una fabricación. Esta versión no permite editar la compra para no alterar costes posteriores. Puedes editar la fabricación o la venta desde el historial.');
+      if(result.status!=='pending'){m.qty=roundQty(m.qty-result.qty);m.valueCents-=result.costCents??result.paymentCents;}result.cancelled=true;result.cancelledAt=new Date().toISOString();
+    } else if (command === 'receivePurchase') {
+      result=activeRecord(next.purchases,input.id,'La compra');if(result.status!=='pending')fail('La entrega ya está registrada.');
+      const m=next.materials.find(m=>m.id===result.materialId);m.qty=roundQty(m.qty+result.qty);m.valueCents+=result.costCents;result.status='received';result.receivedAt=calendarDate(input.date||localDate());if(result.receivedAt>localDate())fail('La fecha de pago no puede ser futura.');
+    } else if (command === 'payPurchase') {
+      result=activeRecord(next.purchases,input.id,'La compra');if(result.paymentCents)fail('El pago ya está registrado.');result.paymentCents=result.costCents;result.paidAt=calendarDate(input.date||localDate());
+    } else if (['expense','editExpense','cancelExpense','recurring','stopRecurring','skipRecurring'].includes(command)) {
+      result=expenseCommand(next,command,input);
+    } else if (command === 'editResale') {
+      result=editResale(next,input);
     } else if (command === 'sellCart') {
       result=cartSale(next,input);
     } else if (command === 'editCart') {
@@ -467,7 +496,7 @@
   // A suggestion for a new event, never a copy of old costs or identity.
   function productionDraft(state, productId) {
     const p = product(state, productId);
-    const last = state.batches.filter(b => !b.cancelled && b.productId === productId).sort((a,b)=>b.sequence-a.sequence)[0];
+    const last = state.batches.filter(b => !b.cancelled && b.source!=='resale' && b.productId === productId).sort((a,b)=>b.sequence-a.sequence)[0];
     if (last) return {source:'production', sourceId:last.id, qty:last.qty,
       minutes:productionTimeKnown(last)?last.timeSeconds/60:null, timeKnown:productionTimeKnown(last),
       noMaterials:!last.consumptions.length, materials:last.consumptions.map(c=>({materialId:c.materialId,qty:c.qty}))};
@@ -476,11 +505,63 @@
       noMaterials:!p.template.materials.length, materials:p.template.materials.map(c=>({materialId:c.materialId,qty:c.qty}))};
     return null;
   }
+
+  function reference(value) {if(value===undefined)return '';if(typeof value!=='string'||value.length>100)fail('Revisa la referencia.');return value.trim();}
+  function localDate(now=new Date()) {return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');}
+  function calendarDate(value) {
+    if(typeof value!=='string'||!Number.isFinite(Date.parse(value+'T12:00:00Z'))||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<'1900-01-01'||value>'9999-12-31'||new Date(value+'T12:00:00Z').toISOString().slice(0,10)!==value)fail('Indica una fecha válida.');return value;
+  }
+  function monthlyDate(rule,index) {
+    const [y,m,d]=rule.startDate.split('-').map(Number),a=new Date(Date.UTC(y,m-1+index,1,12));
+    const last=new Date(Date.UTC(a.getUTCFullYear(),a.getUTCMonth()+1,0,12)).getUTCDate();
+    return [a.getUTCFullYear(),String(a.getUTCMonth()+1).padStart(2,'0'),String(Math.min(d,last)).padStart(2,'0')].join('-');
+  }
+  function dueExpenses(state,today=localDate()) {
+    calendarDate(today);const due=[];
+    for(const rule of state.recurring||[])if(!rule.cancelled) {
+      const a=rule.startDate.split('-').map(Number),b=today.split('-').map(Number),months=(b[0]-a[0])*12+b[1]-a[1];
+      if(months>2400)fail('Revisa la fecha de inicio.');
+      for(let i=0;i<=months;i++) {const dueDate=monthlyDate(rule,i);
+        if(dueDate<=today && !(rule.skippedDates||[]).includes(dueDate) && !(state.expenses||[]).some(e=>!e.cancelled&&e.ruleId===rule.id&&e.dueDate===dueDate))due.push({ruleId:rule.id,dueDate,name:rule.name,paymentCents:rule.paymentCents});
+      }
+    }
+    return due.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.ruleId.localeCompare(b.ruleId));
+  }
+  function validateExpenses(state) {
+    const keys=new Set();
+    for(const r of state.recurring||[]) {if(typeof r.paymentCents!=='number')fail('Un valor guardado no es numérico.');calendarDate(r.startDate);number(r.paymentCents,'el importe',1,true);if(!Array.isArray(r.skippedDates))fail('Revisa el gasto mensual.');for(const d of r.skippedDates) {calendarDate(d);if(!isOccurrence(r,d))fail('Revisa el mes.');}if(new Set(r.skippedDates).size!==r.skippedDates.length)fail('Revisa el mes.');}
+    for(const e of state.expenses||[]) {
+      if(typeof e.paymentCents!=='number')fail('Un valor guardado no es numérico.');
+      number(e.paymentCents,'el importe',1,true);calendarDate(e.paidDate);
+      if(e.ruleId) {const r=(state.recurring||[]).find(r=>r.id===e.ruleId);if(!r||!isOccurrence(r,e.dueDate))fail('Revisa el gasto mensual.');const key=e.ruleId+':'+e.dueDate;if(!e.cancelled){if(keys.has(key)||r.skippedDates.includes(e.dueDate))fail('Este mes ya está registrado.');keys.add(key);}}
+    }
+  }
+  function isOccurrence(r,d) {calendarDate(d);const a=r.startDate.split('-').map(Number),b=d.split('-').map(Number),i=(b[0]-a[0])*12+b[1]-a[1];return i>=0&&i<=2400&&monthlyDate(r,i)===d;}
+  function expenseCommand(next,command,input) {
+    if(command==='recurring') {const r={...event(next,'recurring'),name:name(input.name),paymentCents:cents(input.payment),startDate:calendarDate(input.startDate),skippedDates:[]};if(r.startDate<localDate(new Date(new Date().getFullYear()-20,0,1)))fail('Revisa la fecha de inicio.');next.recurring.push(r);return r;}
+    if(command==='stopRecurring') {const r=activeRecord(next.recurring,input.id,'El gasto mensual');r.cancelled=true;return r;}
+    if(command==='skipRecurring') {const r=activeRecord(next.recurring,input.ruleId,'El gasto mensual'),d=calendarDate(input.dueDate);if(!dueExpenses(next,input.today||localDate()).some(x=>x.ruleId===r.id&&x.dueDate===d))fail('Este mes ya está registrado.');r.skippedDates.push(d);return r;}
+    if(command==='cancelExpense') {const e=activeRecord(next.expenses,input.id,'El gasto');e.cancelled=true;e.cancelledAt=new Date().toISOString();return e;}
+    const paidDate=calendarDate(input.paidDate||localDate());if(paidDate>localDate())fail('La fecha de pago no puede ser futura.');
+    if(command==='editExpense') {const e=activeRecord(next.expenses,input.id,'El gasto');revised(e);Object.assign(e,{name:name(input.name),paymentCents:cents(input.payment),paidDate});return e;}
+    let rule;
+    if(input.ruleId) {rule=activeRecord(next.recurring,input.ruleId,'El gasto mensual');if(!dueExpenses(next,localDate()).some(x=>x.ruleId===rule.id&&x.dueDate===input.dueDate))fail('Este mes ya está registrado.');}
+    const e={...event(next,'expense'),name:name(input.name),paymentCents:cents(input.payment),paidDate,...(rule?{ruleId:rule.id,dueDate:input.dueDate}:{})};next.expenses.push(e);return e;
+  }
+  function editResale(next,input) {
+    const b=activeRecord(next.batches,input.id,'La compra');if(b.source!=='resale')fail('Revisa la compra.');
+    const qty=number(input.qty,'un número entero de unidades',1,true),costCents=cents(input.payment),linked=next.sales.filter(s=>!s.cancelled).flatMap(s=>s.allocations).filter(a=>a.batchId===b.id),sold=linked.reduce((s,a)=>s+a.qty,0);
+    if(qty<sold)fail('La cantidad no puede ser menor que las unidades vendidas.');
+    for(const sale of next.sales.filter(s=>!s.cancelled&&s.allocations.some(a=>a.batchId===b.id)))revised(sale);
+    revised(b);Object.assign(b,{qty,costCents,purchaseCents:costCents,remainingQty:qty,remainingCostCents:costCents,reference:reference(input.reference)});
+    for(const a of linked){a.costCents=a.qty===b.remainingQty?b.remainingCostCents:Math.min(b.remainingCostCents,Math.round(costCents*a.qty/qty));b.remainingQty-=a.qty;b.remainingCostCents-=a.costCents;}return b;
+  }
+
   function totals(state) {
     const sales = state.sales.filter(s => !s.cancelled);
     const incomingCents = sales.reduce((s, a) => s + a.paymentCents, 0);
-    const outgoingCents = state.purchases.reduce((s, p) => s + p.paymentCents, 0);
+    const outgoingCents = state.purchases.filter(p=>!p.cancelled).reduce((s, p) => s + p.paymentCents, 0) + state.batches.filter(b=>!b.cancelled&&b.source==='resale').reduce((sum,b)=>sum+b.purchaseCents,0) + (state.expenses||[]).filter(e=>!e.cancelled).reduce((sum,e)=>sum+e.paymentCents,0);
     return {incomingCents, outgoingCents, cashCents: incomingCents - outgoingCents};
   }
-  return {VERSION, units, empty, validate, apply, stock, saleTotals, totals, hourlySummary, templateMaterials, productionTimeKnown, productionDraft, cartQuote, priceSuggestion, saleLineTotals, saleAvailability};
+  return {VERSION, units, empty, validate, apply, stock, saleTotals, totals, hourlySummary, templateMaterials, productionTimeKnown, productionDraft, cartQuote, priceSuggestion, saleLineTotals, saleAvailability, localDate, dueExpenses};
 });
