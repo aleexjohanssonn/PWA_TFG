@@ -163,9 +163,13 @@
             const scale = draft.qty > 0 ? (batchQty || draft.qty) / draft.qty : 1;
             for (const req of draft.materials) {
               const mat = matMap.get(req.materialId), need = r6(req.qty * scale);
-              if (!mat || mat.qty < need) missingMaterials.push({materialId:req.materialId, name:mat ? mat.name : '?', deficit:r6(need - (mat ? mat.qty : 0))});
+              if (!mat || mat.qty < need) {
+                const deficit = r6(need - (mat ? mat.qty : 0)), pendingQty = pendingByMat.get(req.materialId) || 0;
+                missingMaterials.push({materialId:req.materialId, name:mat ? mat.name : '?', deficit, pendingQty, uncoveredDeficit:Math.max(0, r6(deficit - pendingQty))});
+              }
             }
-            materialStatus = missingMaterials.length ? 'missing' : 'ready';
+            // Pending quantities explain the wait; they never make production available.
+            materialStatus = !missingMaterials.length ? 'ready' : missingMaterials.every(m => m.uncoveredDeficit === 0) ? 'pending' : 'missing';
           }
         }
         makeNext.push({productId:p.id, name:p.name, stock:st, daysLeft, batchQty, tone, materialStatus, missingMaterials});
@@ -210,10 +214,10 @@
       const c1 = (code, tone, extra, badgeKey) => ({code, tone, badgeKey:badgeKey || C1_BADGE[tone], ...extra});
       if (!sales.length) return c1('EMPTY', 'info', {showHomeCta:true}, 'Empezar');
       if (!w2.empty && w2.hasLossSale) return c1('P1_LOSS_SALE', 'red', {product:w2.lossProductName});
-      const rMake = c4.makeNext.find(x => x.tone === 'red');
+      const rMake = c4.makeNext.find(x => x.tone === 'red' && x.materialStatus !== 'pending');
       if (rMake) {
         if (rMake.materialStatus === 'resale') return c1('P1_BUY_RESALE', 'red', {product:rMake.name, qty:rMake.stock, batchQty:rMake.batchQty});
-        if (rMake.materialStatus === 'missing') return c1('P1_BUY_FIRST_TO_MAKE', 'red', {product:rMake.name, qty:rMake.stock, material:rMake.missingMaterials[0].name, batchQty:rMake.batchQty || 1});
+        if (rMake.materialStatus === 'missing') return c1('P1_BUY_FIRST_TO_MAKE', 'red', {product:rMake.name, qty:rMake.stock, material:rMake.missingMaterials.find(m => m.uncoveredDeficit > 0).name, batchQty:rMake.batchQty || 1});
         if (rMake.daysLeft !== null && rMake.batchQty !== null) return c1('P1_MAKE_NOW', 'red', {product:rMake.name, qty:rMake.stock, days:formatDays(rMake.daysLeft), batchQty:rMake.batchQty});
         return c1('P1_MAKE_FALLBACK', 'red', {product:rMake.name});
       }
@@ -222,6 +226,8 @@
         if (rBuy.daysLeft !== null && rBuy.estCostCents !== null) return c1('P1_BUY_NOW', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit, days:formatDays(rBuy.daysLeft), buyQty:rBuy.buyQty, costCents:rBuy.estCostCents});
         return c1('P1_BUY_FALLBACK', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit});
       }
+      const waiting = c4.makeNext.find(x => x.tone === 'red' && x.materialStatus === 'pending');
+      if (waiting) return c1('P1_DELIVERY_PENDING', 'info', {product:waiting.name}, 'Entrega pendiente');
       if (c4.cashShortfall) {
         return cashCents < 0 && tiedUpFinishedCostCents > 0
           ? c1('P2_NEGATIVE_CASH_TIED_UP', 'amber', {cashCents, tiedUpCents:tiedUpFinishedCostCents, costCents:c4.totalEstBuyCents})
@@ -265,6 +271,7 @@
     P4_TOP_RESALE: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
     EMPTY: ['Aún no hay ventas registradas para analizar tu negocio.', 'Próximo paso: Registra tu primera compra, fabricación o venta.'],
     P1_LOSS_SALE: ['Al menos una venta de los últimos 7 días no cubrió el coste de productos.', 'Próximo paso: Revisa el precio de venta de {product} antes de vender más.'],
+    P1_DELIVERY_PENDING: ['La fabricación de {product} está pendiente de una entrega de materiales.', 'Próximo paso: Confirma la recepción en Inventario cuando lleguen los materiales.'],
     P1_BUY_FIRST_TO_MAKE: ['Quedan pocas unidades de {product} ({qty} listos), pero falta {material}.', 'Próximo paso: Compra {material} primero para poder fabricar {batchQty} uds. de {product}.'],
     P1_MAKE_NOW: ['Stock bajo de {product} ({qty} listos, ~{days} días) y tienes materiales.', 'Próximo paso: Fabrica un lote de {batchQty} uds. de {product}.'],
     P1_MAKE_FALLBACK: ['Te quedaste sin unidades listas de {product}.', 'Próximo paso: Registra una fabricación de {product} para volver a vender.'],
@@ -312,6 +319,7 @@
       const makeHtml = c4.makeNext.length ? `<ul class="resumen-list">${c4.makeNext.map(x => {
         const st = x.stock <= 0 ? tx('0 listos · Sin stock') : x.daysLeft !== null ? tx('{qty} listos · ~{days} días', {qty:x.stock, days:formatDays(x.daysLeft)}) : tx('{qty} listos · Stock bajo', {qty:x.stock});
         const matBdg = x.materialStatus === 'resale' ? bdg('info', tx('Producto comprado para revender')) : x.materialStatus === 'ready' ? bdg('green', tx('Materiales listos'))
+          : x.materialStatus === 'pending' ? bdg('info', tx('Entrega pendiente'))
           : x.materialStatus === 'no_recipe' ? bdg('info', tx('Sin receta guardada'))
           : x.missingMaterials.length === 1 ? bdg('red', tx('Falta: {material}', {material:x.missingMaterials[0].name}))
           : bdg('red', tx('Falta: {material} (+{more})', {material:x.missingMaterials[0].name, more:x.missingMaterials.length - 1}));
