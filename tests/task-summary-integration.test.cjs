@@ -21,12 +21,27 @@ test('integration: settled older order belongs to its payment date; unpaid cost 
  const p=r.run('product',{name:'Candle'});r.run('produce',{productId:p.id,qty:2,minutes:60,materials:[{materialId:buy.materialId,qty:2}]});r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0});
  const x=model(r.state);assert.equal(x.card2.purchaseOutCents,8000);assert.equal(x.card2.netCents,1000);
 });
-test('integration: pending order is unavailable; last agreed cost estimates restocking even if unpaid',()=>{
+test('integration: pending order is unavailable for production, covers restocking when sufficient, and estimates uncovered shortfall using agreed unpaid cost',()=>{
  const r=runner(),p=r.run('product',{name:'Candle'}),buy=r.run('purchase',{name:'Wax',unit:'kg',qty:2,payment:80,paid:false},10);
  r.run('produce',{productId:p.id,qty:2,minutes:60,materials:[{materialId:buy.materialId,qty:2}]},9);
  r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0},8);
- r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:5,payment:250,paid:false,received:false});
- const x=model(r.state),wax=x.card4.buyNext[0];assert.equal(wax.qty,0);assert.equal(wax.estCostCents,7778);assert.equal(x.cashCents,5000);
+ // Partial pending order (1 kg < 1.56 kg need): last agreed cost ($50/kg, even unpaid) estimates only uncovered remainder (0.5556 kg)
+ const partial=r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:1,payment:50,paid:false,received:false});
+ const xPart=model(r.state),wPart=xPart.card4.buyNext[0];
+ assert.equal(wPart.qty,0);assert.equal(wPart.pendingQty,1);assert.equal(wPart.pendingCovered,false);assert.equal(wPart.tone,'red');assert.equal(wPart.buyQty,0.6);assert.equal(wPart.estCostCents,2778);assert.equal(xPart.cashCents,5000);
+ assert.throws(()=>C.apply(r.state,'produce',{productId:p.id,qty:1,minutes:30,materials:[{materialId:buy.materialId,qty:1}]}),'pending material must remain unavailable for production');
+ // Additional 4 kg pending (total 5 kg >= 1.56 kg need): fully covered, excluded from cost/shortfall and Card 1 Buy now
+ r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:4,payment:200,paid:false,received:false});
+ const xFull=model(r.state),wFull=xFull.card4.buyNext[0];
+ assert.equal(wFull.qty,0);assert.equal(wFull.pendingQty,5);assert.equal(wFull.pendingCovered,true);assert.equal(wFull.tone,'info');assert.equal(wFull.estCostCents,null);assert.equal(xFull.card4.totalEstBuyCents,0);
+ assert.notEqual(xFull.card1.code,'P1_BUY_NOW');assert.notEqual(xFull.card1.code,'P1_BUY_FALLBACK');
+ // Even if Candle sells out now, makeNext still flags Wax as missing because pending stock is not received yet
+ r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0},1);
+ const xEmpty=model(r.state);assert.equal(xEmpty.card4.makeNext[0].materialStatus,'missing');assert.equal(xEmpty.card4.buyNext[0].pendingCovered,true);
+ const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
+ const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$27.78)')&&htmlPart.includes('Delivery pending: 1 kg'));
+ const htmlFull=R.renderResumenHTML(xFull,L);assert.ok(htmlFull.includes('Delivery pending')&&htmlFull.includes('Delivery pending: 5 kg')&&!htmlFull.includes('Buy ~'));
+ assert.ok(partial.id);
 });
 test('integration: low resale stock recommends purchasing, never fictitious manufacturing',()=>{
  const r=runner(),p=r.run('product',{name:'Resold'});r.run('resale',{productId:p.id,qty:2,payment:10});r.run('sell',{productId:p.id,qty:2,payment:30,minutes:0});
@@ -66,4 +81,75 @@ test('summary clarity: outflows appear with no sales; dates, removals and unconf
 test('summary clarity: period cash movements are separate from product-cost performance and help remains accessible',()=>{
  const r=runner(),p=r.run('product',{name:'Made'});r.run('produce',{productId:p.id,qty:2,minutes:60,noMaterials:true,materials:[]});r.run('sell',{productId:p.id,qty:1,payment:20,minutes:0});
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});const html=R.renderResumenHTML(model(r.state),L);assert.ok(html.includes('Sales performance'));assert.ok(html.includes('Earnings after product costs'));assert.ok(html.includes('Recorded money in and out'));assert.ok(html.includes('data-resumen-help'));assert.ok(html.includes('Sales return per hour'));assert.ok(!html.includes('Your pay/h'));
+});
+test('compat fix: non-causal negative cash copy in EN & ES',()=>{
+ const r=runner(),p=r.run('product',{name:'Candle'}),buy=r.run('purchase',{name:'Wax',unit:'kg',qty:2,payment:20},10);
+ r.run('produce',{productId:p.id,qty:10,minutes:60,materials:[{materialId:buy.materialId,qty:1.5}]},9);
+ r.run('sell',{productId:p.id,qty:1,payment:25,minutes:0},1);
+ r.run('expense',{name:'Rent',payment:500,paidDate:'2026-12-02'});
+ // Wax left = 0.5 kg -> burn ~0.167/d -> 3 daysLeft <= 3 (red) -> wait, make it amber (daysLeft ~4.5) so P2 fires instead of P1_BUY_NOW
+ const r2=runner(),p2=r2.run('product',{name:'Candle'}),b2=r2.run('purchase',{name:'Wax',unit:'kg',qty:2.5,payment:100},10);
+ r2.run('produce',{productId:p2.id,qty:10,minutes:60,materials:[{materialId:b2.materialId,qty:1.5}]},9);
+ r2.run('sell',{productId:p2.id,qty:1,payment:25,minutes:0},1);
+ r2.run('expense',{name:'Rent',payment:500,paidDate:'2026-12-02'});
+ const x=model(r2.state);assert.equal(x.card1.code,'P2_NEGATIVE_CASH_TIED_UP');
+ const L=require('../task-based/i18n.js');
+ L.setLanguage('en',{getItem(){},setItem(){}});const en=R.renderResumenHTML(x,L);
+ assert.ok(en.includes('Your recorded balance is negative')&&en.includes('You also have')&&!en.includes('because you have'));
+ L.setLanguage('es',{getItem(){},setItem(){}});const es=R.renderResumenHTML(x,L);
+ assert.ok(es.includes('Tu saldo registrado es negativo')&&es.includes('También tienes')&&!es.includes('porque tienes'));
+});
+test('compat fix: unified local calendar-day 7d/30d boundaries align sales, purchases, resale and expenses',()=>{
+ const now=new Date(2026,11,2,18,0,0).getTime(); // 2026-12-02 18:00 local -> 7d = [2026-11-26 .. 2026-12-02]
+ const r=runner(),p=r.run('product',{name:'Candle'});
+ const pResale=r.run('product',{name:'Resold'});
+ const mkLocal=(y,m,d,h)=>new Date(y,m-1,d,h,0,0).toISOString();
+ // Day today-6 (2026-11-26): morning sale, morning resale, expense paidDate, settled purchase paidAt -> ALL in 7d
+ const b=r.run('produce',{productId:p.id,qty:10,minutes:60,noMaterials:true,materials:[]});b.createdAt=mkLocal(2026,11,20,9);
+ const sEdge=r.run('sell',{productId:p.id,qty:1,payment:30,minutes:0});sEdge.createdAt=mkLocal(2026,11,26,8);
+ const sPrior=r.run('sell',{productId:p.id,qty:1,payment:20,minutes:0});sPrior.createdAt=mkLocal(2026,11,25,22);
+ const resEdge=r.run('resale',{productId:pResale.id,qty:2,payment:12});resEdge.createdAt=mkLocal(2026,11,26,7);
+ const buy=r.run('purchase',{name:'Wax',unit:'kg',qty:1,payment:15,paid:false,received:true});buy.createdAt=mkLocal(2026,11,10,9);
+ r.run('payPurchase',{id:buy.id,date:'2026-11-26'});
+ r.run('expense',{name:'Edge rent',payment:25,paidDate:'2026-11-26'});
+ r.run('expense',{name:'Prior rent',payment:40,paidDate:'2026-11-25'});
+ const w7=R.computeResumenModel(r.state,C,{nowMs:now,periodDays:7});
+ assert.equal(w7.card2.salesInCents,3000,'today-6 sale included in 7d');
+ assert.equal(w7.card2.priorNetCents,2000,'today-7 sale belongs to prior 7d');
+ assert.equal(w7.card2.purchaseOutCents,2700,'today-6 resale ($12) + settled purchase ($15) included in 7d');
+ assert.equal(w7.card2.otherExpensesCents,2500,'today-6 expense ($25) included in 7d, today-7 ($40) excluded');
+ const w30=R.computeResumenModel(r.state,C,{nowMs:now,periodDays:30});
+ assert.equal(w30.card2.salesInCents,5000);assert.equal(w30.card2.otherExpensesCents,6500);
+});
+test('compat fix: synced Card 1 copy (P4_NO_SALES_7D, P1_LOSS_SALE, P4_TOP_RESALE)',()=>{
+ const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
+ // P4_NO_SALES_7D -> references Last 30 days, never This month
+ const r1=runner(),p1=r1.run('product',{name:'Seasonal'});r1.run('produce',{productId:p1.id,qty:10,minutes:60,noMaterials:true,materials:[]},20);r1.run('sell',{productId:p1.id,qty:1,payment:20,minutes:0},15);
+ const h1=R.renderResumenHTML(model(r1.state),L);assert.ok(h1.includes('Last 30 days')&&!h1.includes('This month'));
+ // P1_LOSS_SALE on resale -> references product costs, never material costs
+ const r2=runner(),p2=r2.run('product',{name:'Resold'});r2.run('resale',{productId:p2.id,qty:5,payment:100});r2.run('sell',{productId:p2.id,qty:1,payment:10,minutes:0});
+ const h2=R.renderResumenHTML(model(r2.state),L);assert.ok(h2.includes('product costs')&&!h2.includes('material costs'));
+ // P4_TOP_RESALE -> references sales return per hour, never best-paying
+ const r3=runner(),p3=r3.run('product',{name:'Resold'});r3.run('resale',{productId:p3.id,qty:10,payment:50});r3.run('sell',{productId:p3.id,qty:2,payment:60,minutes:30});
+ const h3=R.renderResumenHTML(model(r3.state),L);assert.ok(h3.includes('sales return per hour')&&!h3.includes('best-paying'));
+});
+test('compat fix: resale-only product with legacy template stays resale (never overwritten to manufacturing)',()=>{
+ const r=runner(),p=r.run('product',{name:'Resold'}),m=r.run('purchase',{name:'Wax',unit:'kg',qty:5,payment:20});
+ r.run('saveTemplate',{productId:p.id,qty:2,materials:[{materialId:m.materialId,qty:1}]});
+ r.run('resale',{productId:p.id,qty:2,payment:10});r.run('sell',{productId:p.id,qty:2,payment:30,minutes:0});
+ const x=model(r.state);assert.equal(x.card4.makeNext[0].materialStatus,'resale');assert.equal(x.card1.code,'P1_BUY_RESALE');
+});
+test('compat fix: pending deliveries guard in <7d fallback mode (covered suppresses P1_BUY_FALLBACK; insufficient keeps red)',()=>{
+ // Covered (<7d): m.qty=0 + pendingQty=3 > 2 -> info/covered, no P1_BUY_FALLBACK
+ const r1=runner(),p1=r1.run('product',{name:'Candle'});
+ r1.run('produce',{productId:p1.id,qty:5,minutes:60,noMaterials:true,materials:[]},2);
+ r1.run('sell',{productId:p1.id,qty:1,payment:20,minutes:0},1);
+ r1.run('purchase',{name:'Wax',unit:'kg',qty:3,payment:30,received:false,paid:true},1);
+ const x1=model(r1.state);assert.equal(x1.card4.buyNext[0].pendingCovered,true);assert.equal(x1.card4.buyNext[0].tone,'info');assert.equal(x1.card1.code,'P4_TOP_PRODUCT');
+ // Insufficient (<7d): m.qty=0 + pendingQty=1 <= 2 -> stays red and fires P1_BUY_FALLBACK
+ const r2=runner(),p2=r2.run('product',{name:'Candle'});
+ r2.run('produce',{productId:p2.id,qty:5,minutes:60,noMaterials:true,materials:[]},2);
+ r2.run('sell',{productId:p2.id,qty:1,payment:20,minutes:0},1);
+ r2.run('purchase',{name:'Wax',unit:'kg',qty:1,payment:10,received:false,paid:true},1);
+ const x2=model(r2.state);assert.equal(x2.card4.buyNext[0].pendingCovered,false);assert.equal(x2.card4.buyNext[0].tone,'red');assert.equal(x2.card1.code,'P1_BUY_FALLBACK');
 });

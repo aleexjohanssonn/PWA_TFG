@@ -26,22 +26,28 @@
     const o = opts || {}, periodDays = o.periodDays === 30 ? 30 : 7;
     const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
     const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
+    const toLocalDay = typeof Core.localDate === 'function'
+      ? d => Core.localDate(d)
+      : d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    const nowDate = new Date(now), todayDay = toLocalDay(nowDate);
+    const shiftLocalDay = delta => toLocalDay(new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + delta));
     const products = (state.products || []).filter(p => !p.cancelled);
     const materials = (state.materials || []).filter(m => !m.cancelled);
     const matMap = new Map(materials.map(m => [m.id, m]));
-    const purchases = [], lastBuy = new Map(), batches = [], batchMap = new Map(), prodIds = new Set(), sales = [], soldIds = new Set();
+    const purchases = [], pendingByMat = new Map(), lastBuy = new Map(), batches = [], batchMap = new Map(), prodIds = new Set(), sales = [], soldIds = new Set();
     let readyUnitsTotal = 0, tiedUpFinishedCostCents = 0, minBatch = Infinity, minSale = Infinity;
 
     for (const p of (state.purchases || [])) {
       const ts = p.cancelled ? NaN : Date.parse(p.createdAt);
       if (!Number.isFinite(ts)) continue;
-      purchases.push({row:p, ts});
+      purchases.push({row:p, ts, day:toLocalDay(new Date(ts))});
+      if (p.status === 'pending' && p.qty > 0) pendingByMat.set(p.materialId, r6((pendingByMat.get(p.materialId) || 0) + p.qty));
       if (p.qty > 0 && (!lastBuy.has(p.materialId) || p.sequence > lastBuy.get(p.materialId).sequence)) lastBuy.set(p.materialId, p);
     }
     for (const b of (state.batches || [])) {
       const ts = b.cancelled ? NaN : Date.parse(b.createdAt);
       if (!Number.isFinite(ts)) continue;
-      batches.push({row:b, ts}); batchMap.set(b.id, b); prodIds.add(b.productId);
+      batches.push({row:b, ts, day:toLocalDay(new Date(ts))}); batchMap.set(b.id, b); prodIds.add(b.productId);
       readyUnitsTotal += b.remainingQty || 0;
       if (b.remainingQty > 0) tiedUpFinishedCostCents += b.remainingCostCents || 0;
       if (b.source !== 'resale' && ts < minBatch) minBatch = ts;
@@ -49,7 +55,7 @@
     for (const s of (state.sales || [])) {
       const ts = s.cancelled ? NaN : Date.parse(s.createdAt);
       if (!Number.isFinite(ts)) continue;
-      sales.push({row:s, ts});
+      sales.push({row:s, ts, day:toLocalDay(new Date(ts))});
       if (ts < minSale) minSale = ts;
       if (Array.isArray(s.items)) s.items.forEach(i => soldIds.add(i.productId));
       else if (s.productId) soldIds.add(s.productId);
@@ -60,25 +66,24 @@
     const unitCost = m => m.qty > 0 ? m.valueCents / m.qty : (lastBuy.has(m.id) ? (lastBuy.get(m.id).costCents ?? lastBuy.get(m.id).paymentCents) / lastBuy.get(m.id).qty : null);
 
     function earnings(days) {
-      const curStart = now - days * DAY, priorStart = now - 2 * days * DAY, curSales = [], priorSales = [];
+      const curStartDay = shiftLocalDay(-(days - 1)), priorStartDay = shiftLocalDay(-(2 * days - 1)), curSales = [], priorSales = [];
       for (const e of sales) {
-        if (e.ts >= curStart && e.ts <= now) curSales.push(e.row);
-        else if (e.ts >= priorStart && e.ts < curStart) priorSales.push(e.row);
+        if (e.day >= curStartDay && e.day <= todayDay) curSales.push(e.row);
+        else if (e.day >= priorStartDay && e.day < curStartDay) priorSales.push(e.row);
       }
       let purchaseOutCents = 0;
       for (const e of purchases) {
-        const paidTs = e.row.paidAt ? Date.parse(e.row.paidAt + 'T00:00:00') : e.ts;
-        if (paidTs >= curStart && paidTs <= now) purchaseOutCents += e.row.paymentCents;
+        const paidDay = e.row.paidAt || e.day;
+        if (paidDay >= curStartDay && paidDay <= todayDay) purchaseOutCents += e.row.paymentCents;
       }
-      for (const e of batches) if (e.row.source === 'resale' && e.ts >= curStart && e.ts <= now) purchaseOutCents += e.row.purchaseCents;
+      for (const e of batches) if (e.row.source === 'resale' && e.day >= curStartDay && e.day <= todayDay) purchaseOutCents += e.row.purchaseCents;
       let otherExpensesCents=0;
       for (const e of (state.expenses || [])) {
-        if(e.cancelled)continue;
-        const ts=Date.parse(e.paidDate+'T00:00:00');
-        if(ts>=curStart && ts<=now)otherExpensesCents+=e.paymentCents;
+        if(e.cancelled || !e.paidDate)continue;
+        if(e.paidDate>=curStartDay && e.paidDate<=todayDay)otherExpensesCents+=e.paymentCents;
       }
       const expenseOutCents=purchaseOutCents+otherExpensesCents;
-      if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
+      if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, purchaseBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
       let netCents = 0, salesInCents = 0, attributedSeconds = 0, incompleteCount = 0, hasLossSale = false, lossProductName = null;
       for (const s of curSales) {
         const t = Core.saleTotals(s, state);
@@ -139,7 +144,8 @@
 
     function actions() {
       if (!products.length && !materials.length) return {empty:true, makeNext:[], buyNext:[], totalEstBuyCents:0, cashCents, showCashFooter:false, cashShortfall:false, allClear:false, showPartialReassurance:false};
-      const burnStart = now - 14 * DAY, byUrgency = (a, b, k) => ((a.tone === 'red' ? 0 : 1) - (b.tone === 'red' ? 0 : 1)) || ((a.daysLeft ?? a[k]) - (b.daysLeft ?? b[k])) || a.name.localeCompare(b.name);
+      const burnStart = now - 14 * DAY, toneRank = t => t === 'red' ? 0 : t === 'amber' ? 1 : 2;
+      const byUrgency = (a, b, k) => (toneRank(a.tone) - toneRank(b.tone)) || ((a.daysLeft ?? a[k]) - (b.daysLeft ?? b[k])) || a.name.localeCompare(b.name);
       const salesSpan = sales.length ? (now - minSale) / DAY : 0, useVel = salesSpan >= 7, sSales = Math.min(14, Math.max(7, Math.ceil(salesSpan))), u14 = new Map();
       for (const e of sales) if (e.ts >= burnStart && e.ts <= now) for (const l of Core.saleLineTotals(e.row, state)) u14.set(l.productId, (u14.get(l.productId) || 0) + l.qty);
       const makeNext = []; let hiddenP = 0;
@@ -148,9 +154,10 @@
         let tone, daysLeft = null, batchQty = null;
         if (!useVel || !sold14) { if (!(prodIds.has(p.id) || soldIds.has(p.id)) || st > 2) { hiddenP++; continue; } tone = st <= 0 ? 'red' : 'amber'; }
         else { const perDay = sold14 / sSales; daysLeft = st / perDay; batchQty = Math.max(1, Math.ceil(7 * perDay - st)); if (st <= 0 || daysLeft <= 3) tone = 'red'; else if (daysLeft <= 7) tone = 'amber'; else { hiddenP++; continue; } }
-        const draft = Core.productionDraft(state, p.id), missingMaterials = [];
-        let materialStatus = resaleOnly(p.id) ? 'resale' : 'no_recipe';
-        if (draft) {
+        const isResaleOnly = resaleOnly(p.id), missingMaterials = [];
+        const draft = isResaleOnly ? null : Core.productionDraft(state, p.id);
+        let materialStatus = isResaleOnly ? 'resale' : 'no_recipe';
+        if (!isResaleOnly && draft) {
           if (draft.noMaterials || !draft.materials.length) materialStatus = 'ready';
           else {
             const scale = draft.qty > 0 ? (batchQty || draft.qty) / draft.qty : 1;
@@ -169,19 +176,30 @@
       for (const e of batches) if (e.ts >= burnStart && e.ts <= now) for (const c of (e.row.consumptions || [])) m14.set(c.materialId, r6((m14.get(c.materialId) || 0) + c.qty));
       const buyNext = []; let hiddenM = 0;
       for (const m of materials) {
-        const used14 = m14.get(m.id) || 0;
-        let tone, daysLeft = null, buyQty = null, estCostCents = null;
-        if (!useBurn || !used14) { if (m.qty > 2) { hiddenM++; continue; } tone = m.qty <= 0 ? 'red' : 'amber'; }
-        else {
+        const used14 = m14.get(m.id) || 0, pendingQty = pendingByMat.get(m.id) || 0;
+        let tone, daysLeft = null, buyQty = null, estCostCents = null, pendingCovered = false;
+        if (!useBurn || !used14) {
+          if (m.qty > 2) { hiddenM++; continue; }
+          if (pendingQty > 0 && r6(m.qty + pendingQty) > 2) { pendingCovered = true; tone = 'info'; }
+          else tone = m.qty <= 0 ? 'red' : 'amber';
+        } else {
           const perDay = used14 / sProd, rawNeed = Math.max(0, 7 * perDay - m.qty), uc = unitCost(m);
-          daysLeft = m.qty / perDay; buyQty = Math.round(rawNeed * 10) / 10;
-          estCostCents = uc !== null && rawNeed > 0 ? Math.round(rawNeed * uc) : null;
-          if (m.qty <= 0 || daysLeft <= 3) tone = 'red'; else if (daysLeft <= 7) tone = 'amber'; else { hiddenM++; continue; }
+          daysLeft = m.qty / perDay;
+          if (m.qty <= 0 || daysLeft <= 3) tone = 'red';
+          else if (daysLeft <= 7) tone = 'amber';
+          else { hiddenM++; continue; }
+          if (pendingQty > 0 && pendingQty >= rawNeed) {
+            pendingCovered = true; tone = 'info'; buyQty = null; estCostCents = null;
+          } else {
+            const uncoveredNeed = Math.max(0, r6(rawNeed - pendingQty));
+            buyQty = Math.round(uncoveredNeed * 10) / 10;
+            estCostCents = uc !== null && uncoveredNeed > 0 ? Math.round(uncoveredNeed * uc) : null;
+          }
         }
-        buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, daysLeft, buyQty, estCostCents, tone});
+        buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, pendingQty, pendingCovered, daysLeft, buyQty, estCostCents, tone});
       }
       buyNext.sort((a, b) => byUrgency(a, b, 'qty'));
-      const priced = buyNext.filter(x => x.estCostCents !== null && x.estCostCents > 0);
+      const priced = buyNext.filter(x => !x.pendingCovered && x.estCostCents !== null && x.estCostCents > 0);
       const totalEstBuyCents = priced.reduce((s, x) => s + x.estCostCents, 0), showCashFooter = priced.length > 0;
       const allClear = !makeNext.length && !buyNext.length;
       return {empty:false, makeNext, buyNext, totalEstBuyCents, cashCents, showCashFooter, cashShortfall:showCashFooter && totalEstBuyCents > cashCents, allClear, showPartialReassurance:!allClear && (hiddenP > 0 || hiddenM > 0)};
@@ -199,7 +217,7 @@
         if (rMake.daysLeft !== null && rMake.batchQty !== null) return c1('P1_MAKE_NOW', 'red', {product:rMake.name, qty:rMake.stock, days:formatDays(rMake.daysLeft), batchQty:rMake.batchQty});
         return c1('P1_MAKE_FALLBACK', 'red', {product:rMake.name});
       }
-      const rBuy = c4.buyNext.find(x => x.tone === 'red');
+      const rBuy = c4.buyNext.find(x => x.tone === 'red' && !x.pendingCovered);
       if (rBuy) {
         if (rBuy.daysLeft !== null && rBuy.estCostCents !== null) return c1('P1_BUY_NOW', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit, days:formatDays(rBuy.daysLeft), buyQty:rBuy.buyQty, costCents:rBuy.estCostCents});
         return c1('P1_BUY_FALLBACK', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit});
@@ -244,22 +262,22 @@
   const BADGE = {red:['badge-agotado',ICONS.urgent], amber:['badge-alerta',ICONS.attention], green:['badge-ok',ICONS.ok], info:['resumen-badge-info',ICONS.info], clock:['badge-agotado',ICONS.clock]};
   const CARD1_COPY = {
     P1_BUY_RESALE: ['Quedan pocas unidades de {product} ({qty} listos).', 'Próximo paso: Revisa una compra de {product} para revender.'],
-    P4_TOP_RESALE: ['{product} es tu producto mejor pagado ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
+    P4_TOP_RESALE: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
     EMPTY: ['Aún no hay ventas registradas para analizar tu negocio.', 'Próximo paso: Registra tu primera compra, fabricación o venta.'],
-    P1_LOSS_SALE: ['Al menos una venta de esta semana no cubrió el coste de materiales.', 'Próximo paso: Revisa el precio de venta de {product} antes de vender más.'],
+    P1_LOSS_SALE: ['Al menos una venta de los últimos 7 días no cubrió el coste de productos.', 'Próximo paso: Revisa el precio de venta de {product} antes de vender más.'],
     P1_BUY_FIRST_TO_MAKE: ['Quedan pocas unidades de {product} ({qty} listos), pero falta {material}.', 'Próximo paso: Compra {material} primero para poder fabricar {batchQty} uds. de {product}.'],
     P1_MAKE_NOW: ['Stock bajo de {product} ({qty} listos, ~{days} días) y tienes materiales.', 'Próximo paso: Fabrica un lote de {batchQty} uds. de {product}.'],
     P1_MAKE_FALLBACK: ['Te quedaste sin unidades listas de {product}.', 'Próximo paso: Registra una fabricación de {product} para volver a vender.'],
     P1_BUY_NOW: ['{material} se agotará pronto ({qty} {unit}, ~{days} días).', 'Próximo paso: Compra ~{buyQty} {unit} de {material} (~{cost}).'],
     P1_BUY_FALLBACK: ['{material} está agotado o muy bajo ({qty} {unit}).', 'Próximo paso: Compra {material} antes de tu próxima fabricación.'],
     P2_RESTOCK_LIQUIDITY: ['Reponer materiales cuesta ~{cost}, pero tu saldo registrado es {cash}.', 'Próximo paso: Vende stock listo antes de comprar, o compra solo lo urgente.'],
-    P2_NEGATIVE_CASH_TIED_UP: ['Tu saldo es {cash} porque tienes {tiedUp} en productos listos para vender.', 'Próximo paso: Vende stock disponible antes de gastar ~{cost} en materiales.'],
-    P3_COST_SHIFT: ['El coste de materiales de {product} subió un {pct}% (ahora {newCost}/ud. frente a {oldCost}).', 'Próximo paso: Revisa si el precio de {product} sigue dejando buen pago por hora.'],
+    P2_NEGATIVE_CASH_TIED_UP: ['Tu saldo registrado es negativo ({cash}). También tienes {tiedUp} en productos listos para vender.', 'Próximo paso: Vende stock disponible antes de gastar ~{cost} en materiales.'],
+    P3_COST_SHIFT: ['El coste de materiales de {product} subió un {pct}% (ahora {newCost}/ud. frente a {oldCost}).', 'Próximo paso: Revisa si el precio de {product} sigue dejando buen rendimiento por hora.'],
     P3_BUSY_WORK: ['{product} ocupa muchas horas pero deja solo {rate}/h (tu media: {avgRate}/h).', 'Próximo paso: Sube el precio de {product} o dedica más tiempo a {topProduct}.'],
-    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Este mes abajo o registra una nueva venta.'],
-    P4_PERIOD_DROP: ['Tus ganancias tras materiales bajaron un {pct}% frente a la semana anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
-    P4_TOP_PRODUCT: ['{product} es tu producto mejor pagado ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
-    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Caja e historial para ver tu pago por hora.']
+    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Últimos 30 días abajo o registra una nueva venta.'],
+    P4_PERIOD_DROP: ['Tu resultado tras costes de productos bajó un {pct}% frente al periodo anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
+    P4_TOP_PRODUCT: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
+    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Caja e historial para ver tu rendimiento de ventas por hora.']
   };
   const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
 
@@ -301,11 +319,13 @@
       }).join('')}</ul>` : `<p class="item-sub">${tx('Todos tus productos tienen stock suficiente.')}</p>`;
 
       const buyHtml = c4.buyNext.length ? `<ul class="resumen-list">${c4.buyNext.map(x => {
-        const uq = ul(x.unit, x.qty), ub = ul(x.unit, x.buyQty);
+        const uq = ul(x.unit, x.qty), ub = ul(x.unit, x.buyQty), up = ul(x.unit, x.pendingQty);
         const st = x.qty <= 0 ? tx('0 {unit} · Sin stock', {unit:uq}) : x.daysLeft !== null ? tx('Quedan {qty} {unit} · ~{days} días', {qty:formatQty(x.qty), unit:uq, days:formatDays(x.daysLeft)}) : tx('Quedan {qty} {unit} · Stock bajo', {qty:formatQty(x.qty), unit:uq});
-        const sug = x.buyQty !== null && x.buyQty > 0
-          ? `<div class="resumen-suggest">${x.estCostCents !== null ? tx('Comprar ~{qty} {unit} (~{cost})', {qty:formatQty(x.buyQty), unit:ub, cost:formatMoney(x.estCostCents)}) : tx('Comprar ~{qty} {unit} (coste no disponible)', {qty:formatQty(x.buyQty), unit:ub})}</div>` : '';
-        return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'))}</div><div class="item-sub">${st}</div>${sug}</li>`;
+        const sug = !x.pendingCovered && x.buyQty !== null && x.buyQty > 0
+          ? `<div class="resumen-suggest">${x.estCostCents !== null ? tx(x.pendingQty > 0 ? 'Comprar ~{qty} {unit} más (~{cost})' : 'Comprar ~{qty} {unit} (~{cost})', {qty:formatQty(x.buyQty), unit:ub, cost:formatMoney(x.estCostCents)}) : tx(x.pendingQty > 0 ? 'Comprar ~{qty} {unit} más (coste no disponible)' : 'Comprar ~{qty} {unit} (coste no disponible)', {qty:formatQty(x.buyQty), unit:ub})}</div>` : '';
+        const pendChip = x.pendingQty > 0 ? `<div class="resumen-chips">${bdg('info', tx('Entrega pendiente: {qty} {unit}', {qty:formatQty(x.pendingQty), unit:up}))}</div>` : '';
+        const badge = x.pendingCovered ? bdg('info', tx('Entrega pendiente')) : bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'));
+        return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${badge}</div><div class="item-sub">${st}</div>${sug}${pendChip}</li>`;
       }).join('')}</ul>` : `<p class="item-sub">${tx('Tienes materiales suficientes por ahora.')}</p>`;
 
       body4 = `<h3 class="resumen-sec">${tx(model.includesResale ? 'Preparar o reponer (productos)' : 'Fabricar pronto (productos)')}</h3>${makeHtml}<h3 class="resumen-sec">${tx('Comprar pronto (materiales)')}</h3>${buyHtml}`

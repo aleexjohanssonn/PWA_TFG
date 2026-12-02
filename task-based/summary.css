@@ -13,6 +13,7 @@
 .resumen-tone-red,.resumen-row-red { border-left-color:var(--rojo); }
 .resumen-tone-amber,.resumen-row-amber { border-left-color:var(--naranja); }
 .resumen-tone-green { border-left-color:var(--verde); }
+.resumen-row-info { border-left-color:var(--azul); }
 .resumen-obs { margin:0 0 8px; font-size:.94rem; line-height:1.45; }
 .resumen-act { margin:0; font-size:.92rem; font-weight:800; line-height:1.45; }
 .resumen-sec { font-size:.78rem; font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:var(--gris-medio); margin:12px 0 8px; }
