@@ -34,7 +34,9 @@
 .resumen-period-bar { position:sticky; top:var(--resumen-sticky-top,64px); z-index:40; background:var(--fondo); padding:8px 0; margin:4px 0 12px; }
 .resumen-seg,.resumen-kpis,.resumen-bal-stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .resumen-seg { gap:4px; background:#e2e8f0; padding:4px; border-radius:10px; }
-.resumen-seg-3 { grid-template-columns:repeat(3,1fr); margin:10px 0 6px; }
+.resumen-seg-3 { display:flex; margin:10px 0 6px; }
+.resumen-seg-3 .resumen-seg-btn { flex:1 1 auto; white-space:nowrap; }
+@media(max-width:360px) { .resumen-seg-3 .resumen-seg-btn { font-size:.78rem; padding:9px 5px; } }
 .resumen-seg-btn { border:0; border-radius:8px; padding:9px 6px; font-size:.84rem; font-weight:800; background:transparent; color:var(--gris-oscuro); min-width:0; }
 .resumen-seg-btn[aria-pressed="true"] { background:var(--gris-oscuro); color:var(--blanco); box-shadow:0 1px 3px rgba(0,0,0,0.18); }
 .resumen-seg-btn:focus-visible { outline:2px solid var(--azul); outline-offset:2px; }
