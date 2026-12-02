@@ -23,7 +23,7 @@
   const median = vals => { if (!vals.length) return 0; const s = vals.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   function computeResumenModel(state, Core, opts) {
-    const o = opts || {}, periodDays = o.periodDays === 30 ? 30 : 7;
+    const o = opts || {}, periodDays = o.periodDays === 'all' ? 'all' : o.periodDays === 30 ? 30 : 7;
     const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
     const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
     const toLocalDay = typeof Core.localDate === 'function'
@@ -66,24 +66,25 @@
     const unitCost = m => m.qty > 0 ? m.valueCents / m.qty : (lastBuy.has(m.id) ? (lastBuy.get(m.id).costCents ?? lastBuy.get(m.id).paymentCents) / lastBuy.get(m.id).qty : null);
 
     function earnings(days) {
-      const curStartDay = shiftLocalDay(-(days - 1)), priorStartDay = shiftLocalDay(-(2 * days - 1)), curSales = [], priorSales = [];
+      const allTime = days === 'all', curStartDay = allTime ? '' : shiftLocalDay(-(days - 1)), priorStartDay = allTime ? '' : shiftLocalDay(-(2 * days - 1)), curSales = [], priorSales = [];
+      const inWindow = day => allTime || (day >= curStartDay && day <= todayDay);
       for (const e of sales) {
-        if (e.day >= curStartDay && e.day <= todayDay) curSales.push(e.row);
+        if (inWindow(e.day)) curSales.push(e.row);
         else if (e.day >= priorStartDay && e.day < curStartDay) priorSales.push(e.row);
       }
       let purchaseOutCents = 0;
       for (const e of purchases) {
         const paidDay = e.row.paidAt || e.day;
-        if (paidDay >= curStartDay && paidDay <= todayDay) purchaseOutCents += e.row.paymentCents;
+        if (inWindow(paidDay)) purchaseOutCents += e.row.paymentCents;
       }
-      for (const e of batches) if (e.row.source === 'resale' && e.day >= curStartDay && e.day <= todayDay) purchaseOutCents += e.row.purchaseCents;
+      for (const e of batches) if (e.row.source === 'resale' && inWindow(e.day)) purchaseOutCents += e.row.purchaseCents;
       let otherExpensesCents=0;
       for (const e of (state.expenses || [])) {
         if(e.cancelled || !e.paidDate)continue;
-        if(e.paidDate>=curStartDay && e.paidDate<=todayDay)otherExpensesCents+=e.paymentCents;
+        if(inWindow(e.paidDate))otherExpensesCents+=e.paymentCents;
       }
       const expenseOutCents=purchaseOutCents+otherExpensesCents;
-      if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, purchaseBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
+      if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, cashChangeCents:expenseOutCents ? -expenseOutCents : 0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, purchaseBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
       let netCents = 0, salesInCents = 0, attributedSeconds = 0, incompleteCount = 0, hasLossSale = false, lossProductName = null;
       for (const s of curSales) {
         const t = Core.saleTotals(s, state);
@@ -97,7 +98,7 @@
       const deltaPct = priorNetCents !== null && priorNetCents > 0 ? Math.round(((netCents - priorNetCents) / priorNetCents) * 100) : null;
       const status = netCents <= 0 ? 'red' : deltaPct !== null && deltaPct < -25 ? 'amber' : 'green';
       const maxFlow = Math.max(salesInCents, expenseOutCents, 1);
-      return {empty:false, windowDays:days, status, netCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
+      return {empty:false, windowDays:days, status, netCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, cashChangeCents:salesInCents-expenseOutCents, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
     }
 
     function ranking(curSales, avg, mtr) {
@@ -181,10 +182,13 @@
       const buyNext = []; let hiddenM = 0;
       for (const m of materials) {
         const used14 = m14.get(m.id) || 0, pendingQty = pendingByMat.get(m.id) || 0;
-        let tone, daysLeft = null, buyQty = null, estCostCents = null, pendingCovered = false;
+        let tone, daysLeft = null, buyQty = null, estCostCents = null, pendingCovered = false, awaitingDelivery = false;
         if (!useBurn || !used14) {
           if (m.qty > 2) { hiddenM++; continue; }
-          if (pendingQty > 0 && r6(m.qty + pendingQty) > 2) { pendingCovered = true; tone = 'info'; }
+          // With insufficient history, a generic low-stock threshold cannot prove
+          // that an existing order is too small. Show the delivery, not a duplicate buy prompt.
+          // Concrete production deficits are checked separately in makeNext.
+          if (pendingQty > 0) { awaitingDelivery = true; tone = 'info'; }
           else tone = m.qty <= 0 ? 'red' : 'amber';
         } else {
           const perDay = used14 / sProd, rawNeed = Math.max(0, 7 * perDay - m.qty), uc = unitCost(m);
@@ -200,7 +204,7 @@
             estCostCents = uc !== null && uncoveredNeed > 0 ? Math.round(uncoveredNeed * uc) : null;
           }
         }
-        buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, pendingQty, pendingCovered, daysLeft, buyQty, estCostCents, tone});
+        buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, pendingQty, pendingCovered, awaitingDelivery, daysLeft, buyQty, estCostCents, tone});
       }
       buyNext.sort((a, b) => byUrgency(a, b, 'qty'));
       const priced = buyNext.filter(x => !x.pendingCovered && x.estCostCents !== null && x.estCostCents > 0);
@@ -289,12 +293,12 @@
   const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
 
   function renderResumenHTML(model, I18n, opts) {
-    const o = opts || {}, period = o.periodDays === 30 ? 30 : (model.periodDays === 30 ? 30 : 7);
+    const o = opts || {}, requestedPeriod = o.periodDays ?? model.periodDays, period = requestedPeriod === 'all' ? 'all' : requestedPeriod === 30 ? 30 : 7;
     const metric = o.metric || model.metric || 'hourly';
     const tx = (k, p) => escapeHtml(I18n.t(k, p)), ul = (u, q) => I18n.unitLabel(u, q);
     const bdg = (tone, lbl) => { const [cls, ico] = BADGE[tone] || BADGE.info; return `<span class="badge resumen-badge ${cls}">${ico}<span>${lbl}</span></span>`; };
     const card = (cls, title, right, body) => `<section class="card resumen-card ${cls}"><div class="resumen-head"><h2 class="card-titulo">${tx(title)}</h2>${right || ''}</div>${body}</section>`;
-    const segBtn = (attr, val, on, key) => `<button type="button" class="resumen-seg-btn" data-resumen-${attr}="${val}" aria-pressed="${on}">${tx(key)}</button>`;
+    const segBtn = (attr, val, on, key, ariaKey = key) => `<button type="button" aria-label="${tx(ariaKey)}" class="resumen-seg-btn" data-resumen-${attr}="${val}" aria-pressed="${on}">${tx(key)}</button>`;
 
     // Card 1: What to do now (period-independent)
     const c1 = model.card1;
@@ -332,7 +336,7 @@
         const sug = !x.pendingCovered && x.buyQty !== null && x.buyQty > 0
           ? `<div class="resumen-suggest">${x.estCostCents !== null ? tx(x.pendingQty > 0 ? 'Comprar ~{qty} {unit} más (~{cost})' : 'Comprar ~{qty} {unit} (~{cost})', {qty:formatQty(x.buyQty), unit:ub, cost:formatMoney(x.estCostCents)}) : tx(x.pendingQty > 0 ? 'Comprar ~{qty} {unit} más (coste no disponible)' : 'Comprar ~{qty} {unit} (coste no disponible)', {qty:formatQty(x.buyQty), unit:ub})}</div>` : '';
         const pendChip = x.pendingQty > 0 ? `<div class="resumen-chips">${bdg('info', tx('Entrega pendiente: {qty} {unit}', {qty:formatQty(x.pendingQty), unit:up}))}</div>` : '';
-        const badge = x.pendingCovered ? bdg('info', tx('Entrega pendiente')) : bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'));
+        const badge = (x.pendingCovered || x.awaitingDelivery) ? bdg('info', tx('Entrega pendiente')) : bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'));
         return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${badge}</div><div class="item-sub">${st}</div>${sug}${pendChip}</li>`;
       }).join('')}</ul>` : `<p class="item-sub">${tx('Tienes materiales suficientes por ahora.')}</p>`;
 
@@ -343,34 +347,24 @@
     }
     const html4 = card('resumen-c4', 'Qué fabricar y comprar', c4.allClear ? bdg('green', tx('Bien')) : '', body4);
 
-    // Cumulative recorded cash balance (all-time, Zone 1 above sticky period toggle)
-    const balTone = model.cashCents < 0 ? 'red' : 'green';
-    const htmlBal = `<section class="card resumen-card resumen-balance" aria-label="${tx('Saldo de caja registrado')}"><div class="resumen-head"><h2 class="card-titulo">${tx('Saldo de caja registrado')}</h2><span class="resumen-alltime">${tx('Total acumulado')}</span></div><div class="resumen-bal-val resumen-val-${balTone}">${formatMoney(model.cashCents)}</div><p class="resumen-bal-formula">${tx('Ventas − (compras + gastos)')}</p><div class="resumen-bal-stats"><div class="resumen-kpi-box"><span>${tx('Entró')}</span><strong class="resumen-val-green">${formatMoney(model.incomingCents)}</strong></div><div class="resumen-kpi-box"><span>${tx('Salió')}</span><strong class="resumen-val-red">${formatMoney(model.outgoingCents)}</strong></div></div></section>`;
+    // The selected period governs cash movements, sales time and product comparisons.
+    const periodBar = `<div class="resumen-period-bar"><p class="resumen-period-scope">${tx('Periodo de ventas y pagos')}</p><div class="resumen-seg resumen-period-options" role="group" aria-label="${tx('Periodo de ventas y pagos')}">${segBtn('period', 7, period === 7, '7 días', 'Últimos 7 días')}${segBtn('period', 30, period === 30, '30 días', 'Últimos 30 días')}${segBtn('period', 'all', period === 'all', 'Todo', 'Todo el tiempo')}</div></div>`;
 
-    // Sticky period toggle (governs Cards 2 & 3 only)
-    const periodBar = `<div class="resumen-period-bar"><p class="resumen-period-scope">${tx('Periodo de ventas y pagos')}</p><div class="resumen-seg" role="group" aria-label="${tx('Últimos 7 días')} / ${tx('Últimos 30 días')}">${segBtn('period', 7, period === 7, 'Últimos 7 días')}${segBtn('period', 30, period === 30, 'Últimos 30 días')}</div></div>`;
-
-    // Card 2 separates attributed sales performance from actual payments.
     const c2 = model.card2;
-    const hourlyButton = value => `<button type="button" class="resumen-kpi-box resumen-hourly-help" data-resumen-help aria-haspopup="dialog" aria-controls="hourly-help-dialog"><span>${tx('Rendimiento de las ventas por hora')} <span class="help-mark" aria-hidden="true">?</span></span>${value}</button>`;
-    const foot2 = `<div class="resumen-foot"><span>${tx('Stock actual listo para vender: {qty} uds.', {qty:c2.readyUnitsTotal})}</span><span>${tx('Después del coste de productos vendidos; no descuenta alquiler ni otros gastos.')}</span></div>`;
-    let body2 = `<p class="item-sub">${tx('Sin ventas en este periodo. Registra una venta para ver tus ganancias.')}</p>`;
+    // A period's net cash movement is not the cumulative balance shown on Home.
+    const cashValue = period === 'all' ? model.cashCents : c2.cashChangeCents;
+    const cashLabel = period === 'all' ? 'Saldo de caja registrado' : 'Cambio de caja registrado';
+    const cashTone = cashValue < 0 ? 'red' : cashValue > 0 ? 'green' : 'neutral';
+    let body2 = `<div class="resumen-kpi-lbl">${tx(cashLabel)}</div><div class="resumen-kpi-val resumen-val-${cashTone}">${formatMoney(cashValue)}</div><p class="resumen-bal-formula">${tx('Ventas − (compras + gastos)')}</p>`;
+    const barRow = (key, amt, cls, pct) => `<div class="resumen-flow"><div class="resumen-flow-top"><span>${tx(key)}</span><strong>${formatMoney(amt)}</strong></div><div class="resumen-track"><span class="resumen-fill ${cls}" style="width:${pct}%"></span></div></div>`;
+    body2 += `<section class="resumen-payments" aria-label="${tx('Cobros y pagos registrados')}"><div class="resumen-flows">${barRow('Ventas',c2.salesInCents,'resumen-bar-green',c2.salesBarPct)}${barRow('Gastos',c2.expenseOutCents,'resumen-bar-red',c2.expenseBarPct)}</div></section>`;
     if (!c2.empty) {
       const payVal = c2.timeState === 'complete' ? `<strong>${formatMoney(c2.avgHourlyCents)}/h</strong>`
-        : c2.timeState === 'incomplete' ? bdg('info', tx('Tiempo incompleto'))
-        : `<span class="resumen-muted">${tx('Sin duración registrada')}</span>`;
-      const infoBox = c2.timeState === 'incomplete'
-        ? `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Historial')}</button></div>` : '';
-      body2 = `<div class="resumen-kpi-lbl">${tx('Resultado tras costes de productos')}</div><div class="resumen-kpi-val resumen-val-${c2.status}">${formatMoney(c2.netCents)}</div>`
-        + (c2.deltaPct !== null ? `<div class="resumen-delta">${tx('{delta} vs. periodo anterior', {delta:(c2.deltaPct > 0 ? '+' : '') + c2.deltaPct + '%'})}</div>` : '')
-        + `<div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo asignado a estas ventas')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div>${hourlyButton(payVal)}</div>`
-        + infoBox;
-    }
-    body2 += foot2;
-    const barRow = (key, amt, cls, pct) => `<div class="resumen-flow"><div class="resumen-flow-top"><span>${tx(key)}</span><strong>${formatMoney(amt)}</strong></div><div class="resumen-track"><span class="resumen-fill ${cls}" style="width:${pct}%"></span></div></div>`;
-    body2 += `<section class="resumen-payments" aria-label="${tx('Cobros y pagos registrados')}"><h3 class="resumen-sec">${tx('Cobros y pagos registrados')}</h3><div class="resumen-flows">${barRow('Ventas',c2.salesInCents,'resumen-bar-green',c2.salesBarPct)}${barRow('Gastos',c2.expenseOutCents,'resumen-bar-red',c2.expenseBarPct)}</div><p class="resumen-footnote">${tx('Los gastos incluyen compras y otros pagos. No equivalen al coste de los productos vendidos.')}</p></section>`;
-    const c2Badge = c2.empty ? '' : bdg(c2.status, tx(c2.status === 'red' ? 'Pérdida' : c2.status === 'amber' ? 'Bajó' : 'Bien'));
-    const html2 = card('resumen-c2', 'Rendimiento de las ventas', c2Badge, body2);
+        : c2.timeState === 'incomplete' ? bdg('info', tx('Tiempo incompleto')) : `<span class="resumen-muted">${tx('Sin duración registrada')}</span>`;
+      body2 += `<div class="resumen-sales-time"><div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo asignado a estas ventas')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div><button type="button" class="resumen-kpi-box resumen-hourly-help" data-resumen-help aria-haspopup="dialog" aria-controls="hourly-help-dialog"><span>${tx('Rendimiento de las ventas por hora')} <span class="help-mark" aria-hidden="true">?</span></span>${payVal}</button></div><p class="resumen-footnote">${tx('El rendimiento por hora usa el resultado tras costes de productos, no el saldo de caja.')}</p></div>`;
+      if (c2.timeState === 'incomplete') body2 += `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Historial')}</button></div>`;
+    } else body2 += `<p class="resumen-footnote">${tx('Sin ventas en este periodo. Registra una venta para ver tus ganancias.')}</p>`;
+    const html2 = card('resumen-c2', 'Caja y ventas', '', body2);
 
     // Card 3: Product comparison (no High/Normal/Low pay pills)
     const c3 = model.card3;
@@ -392,7 +386,7 @@
     }
     const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
 
-    return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${htmlBal}${periodBar}${html2}${html3}`;
+    return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${periodBar}${html2}${html3}`;
   }
 
   return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, escapeHtml, ICONS};

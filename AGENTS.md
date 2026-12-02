@@ -55,15 +55,15 @@ Both collaborators and AI assistants MUST preserve every invariant below.
    - **Zone 1 (Live / All-time, period-independent):**
      1. Card 1 (`resumen-c1`): *What to do now* (`Qué hacer ahora`) — priority cascade (`EMPTY` → `P1` urgent loss/stock/buy → `P2` liquidity/negative cash → `P3` cost shift/busy work → `P4` period drop/incomplete time/top product).
      2. Card 4 (`resumen-c4`): *What to make and buy* (`Qué fabricar y comprar`) — 14-day velocity/burn alerts with `< 7d` low-stock fallback, resale-only guard (`materialStatus: 'resale'`), and pending-delivery coverage guard.
-     3. Cumulative **Recorded cash balance** card (`resumen-balance`) — all-time `Sales − (purchases + expenses)` with `Money in` / `Money out`, placed strictly **above** the sticky period toggle so all-time cash is never conflated with period product-cost earnings.
+     - The separate cumulative balance module was removed at Alexander's explicit request in local v2.28.0. This later design has not yet been evaluated with users.
    - **Sticky Period Toggle (`resumen-period-bar`):**
-     - Governs **Cards 2 & 3 only** (`Last 7 days` / `Last 30 days` — `Últimos 7 días` / `Últimos 30 días`).
+     - Governs **Cards 2 & 3 only**: 7 days, 30 days, All time. The app starts on All time; model APIs accept `periodDays: 7 | 30 | "all"`. Card 1 and current inventory recommendations remain period-independent.
      - No outer container rectangle/border around the toggle buttons; sticky `background: var(--fondo)` prevents scrolling bleed-through; buttons maintain `>= 44px` touch targets and clear `:focus-visible`.
    - **Zone 2 (Selected rolling local calendar-day window):**
-     4. Card 2 (`resumen-c2`): *Sales performance* (`Rendimiento de las ventas`) — `Earnings after product costs`, `Time attributed to these sales`, interactive `Sales return per hour ?` button (opens `#hourly-help-dialog` with selected-window live example), and separate `Recorded money in and out` (`Sales` / `Expenses`) section rendered even when there are no sales.
+     4. Card 2 (`resumen-c2`): *Cash and sales* (`Caja y ventas`) — a single cash headline and `Sales − (purchases + expenses)` formula, Sales/Expenses bars and separate attributed-time/hourly-return controls. No duplicate Money in/Money out module. All time shows the cumulative **Recorded cash balance** from Core totals. For 7/30 days the label is **Recorded cash change**, representing receipts minus payments in that window, not a closing balance. Do not display product-earnings delta/status as if it described cash. Hourly return and ranking still use earnings after sold-product costs, never cash divided by hours. The hourly help follows the selected period, including All time.
      5. Card 3 (`resumen-c3`): *Product comparison* (`Comparación de productos`) — `Return/h` / `Sales` / `Revenue` metrics.
 2. **Unified local calendar-day boundaries:**
-   - Period windows use inclusive local calendar days via `Core.localDate`: for `N` (`7` or `30`), current window is `[today - (N - 1) .. today]` and prior window is `[today - (2N - 1) .. today - N]`, applied uniformly to `createdAt`, `paidAt`, and `paidDate`.
+   - Period windows use inclusive local calendar days via `Core.localDate`: for `N` (`7` or `30`), current window is `[today - (N - 1) .. today]` and prior window is `[today - (2N - 1) .. today - N]`, applied uniformly to `createdAt`, `paidAt`, and `paidDate`. All time includes all active recorded operations and has no invented previous-period comparison.
 3. **Phase 4B visual & copy rules (evidence-locked):**
    - Card 3 **must never** render `High` / `Normal` / `Low` (`Alto` / `Normal` / `Bajo`) pay-tier text pills.
    - Card 3 hourly bar tones: `>= 1.10 × avg` → green (`resumen-bar-green`), `0.75 × avg .. < 1.10 × avg` → neutral **blue** (`resumen-bar-blue`), `< 0.75 × avg` or loss → red (`resumen-bar-red`), unknown/zero time → neutral grey (`resumen-bar-neutral`). Keep `1–2 ready` low-stock badges **amber** (`badge-alerta`).
@@ -72,7 +72,7 @@ Both collaborators and AI assistants MUST preserve every invariant below.
    - Pending deliveries (`status === 'pending'`) remain unavailable for production; in Card 4 `buyNext`, fully covered materials show a calm blue `Delivery pending` badge and suppress Card 1 `Buy now` / cash shortfall, while partially covered materials show both pending qty and uncovered shortfall cost only.
 4. **Navigation & Cash placement:**
    - Bottom navigation has 4 tabs: `Home` (`Inicio`), `Inventory` (`Inventario`), `History` (`Historial`, route id `view-cash`), `Summary` (`Resumen`).
-   - Cumulative Recorded cash balance lives on **Home** (`#home-cash`) and **Summary** (`resumen-balance`), not duplicated as a hero card on **History**.
+   - Cumulative Recorded cash balance lives on **Home** (`#home-cash`) and in the combined **Summary** cash/sales card when All time is selected. History uses a history/clock icon and contains no balance hero.
 
 ---
 
