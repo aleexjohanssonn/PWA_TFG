@@ -1,0 +1,367 @@
+/* Resumen / Summary decision-support module for PWA_TFG/task-based/.
+   Read-only pure analytics over pwa_tfg_tasks_v1 via BatchCore helpers. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.ResumenModule = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const DAY = 86400000, r6 = v => Math.round(v * 1e6) / 1e6;
+  const svg = d => `<svg class="resumen-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ICONS = {
+    urgent: svg('<path d="M8 1.5L14.5 13.5H1.5Z"/><path d="M8 6v3.5M8 11.5v.5"/>'),
+    attention: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.8M8 11.2v.4"/>'),
+    ok: svg('<circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2L7.1 10.1L11 6"/>'),
+    info: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.4"/>'),
+    clock: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>')
+  };
+  const ESC = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+  const escapeHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ESC[c]);
+  const formatHours = s => !Number.isFinite(s) || s <= 0 ? '0' : String(Math.round(s / 36) / 100);
+  const formatDays = d => !Number.isFinite(d) || d < 0 ? '0' : String(Math.round(d * 10) / 10);
+  const formatQty = q => !Number.isFinite(q) ? '0' : String(Math.round(q * 100) / 100);
+  const formatMoney = c => !Number.isFinite(c) ? '$0.00' : (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const median = vals => { if (!vals.length) return 0; const s = vals.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+  function computeResumenModel(state, Core, opts) {
+    const o = opts || {}, periodDays = o.periodDays === 30 ? 30 : 7;
+    const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
+    const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
+    const products = (state.products || []).filter(p => !p.cancelled);
+    const materials = (state.materials || []).filter(m => !m.cancelled);
+    const matMap = new Map(materials.map(m => [m.id, m]));
+    const purchases = [], lastBuy = new Map(), batches = [], batchMap = new Map(), prodIds = new Set(), sales = [], soldIds = new Set();
+    let readyUnitsTotal = 0, tiedUpFinishedCostCents = 0, minBatch = Infinity, minSale = Infinity;
+
+    for (const p of (state.purchases || [])) {
+      const ts = p.cancelled ? NaN : Date.parse(p.createdAt);
+      if (!Number.isFinite(ts)) continue;
+      purchases.push({row:p, ts});
+      if (p.qty > 0 && (!lastBuy.has(p.materialId) || p.sequence > lastBuy.get(p.materialId).sequence)) lastBuy.set(p.materialId, p);
+    }
+    for (const b of (state.batches || [])) {
+      const ts = b.cancelled ? NaN : Date.parse(b.createdAt);
+      if (!Number.isFinite(ts)) continue;
+      batches.push({row:b, ts}); batchMap.set(b.id, b); prodIds.add(b.productId);
+      readyUnitsTotal += b.remainingQty || 0;
+      if (b.remainingQty > 0) tiedUpFinishedCostCents += b.remainingCostCents || 0;
+      if (b.source !== 'resale' && ts < minBatch) minBatch = ts;
+    }
+    for (const s of (state.sales || [])) {
+      const ts = s.cancelled ? NaN : Date.parse(s.createdAt);
+      if (!Number.isFinite(ts)) continue;
+      sales.push({row:s, ts});
+      if (ts < minSale) minSale = ts;
+      if (Array.isArray(s.items)) s.items.forEach(i => soldIds.add(i.productId));
+      else if (s.productId) soldIds.add(s.productId);
+    }
+
+    const {cashCents} = Core.totals(state);
+    const resaleOnly = id => batches.some(e => e.row.productId === id && e.row.source === 'resale') && !batches.some(e => e.row.productId === id && e.row.source !== 'resale');
+    const unitCost = m => m.qty > 0 ? m.valueCents / m.qty : (lastBuy.has(m.id) ? (lastBuy.get(m.id).costCents ?? lastBuy.get(m.id).paymentCents) / lastBuy.get(m.id).qty : null);
+
+    function earnings(days) {
+      const curStart = now - days * DAY, priorStart = now - 2 * days * DAY, curSales = [], priorSales = [];
+      for (const e of sales) {
+        if (e.ts >= curStart && e.ts <= now) curSales.push(e.row);
+        else if (e.ts >= priorStart && e.ts < curStart) priorSales.push(e.row);
+      }
+      let purchaseOutCents = 0;
+      for (const e of purchases) {
+        const paidTs = e.row.paidAt ? Date.parse(e.row.paidAt + 'T00:00:00') : e.ts;
+        if (paidTs >= curStart && paidTs <= now) purchaseOutCents += e.row.paymentCents;
+      }
+      for (const e of batches) if (e.row.source === 'resale' && e.ts >= curStart && e.ts <= now) purchaseOutCents += e.row.purchaseCents;
+      let otherExpensesCents=0;
+      for (const e of (state.expenses || [])) {
+        if(e.cancelled)continue;
+        const ts=Date.parse(e.paidDate+'T00:00:00');
+        if(ts>=curStart && ts<=now)otherExpensesCents+=e.paymentCents;
+      }
+      const expenseOutCents=purchaseOutCents+otherExpensesCents;
+      if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
+      let netCents = 0, salesInCents = 0, attributedSeconds = 0, incompleteCount = 0, hasLossSale = false, lossProductName = null;
+      for (const s of curSales) {
+        const t = Core.saleTotals(s, state);
+        netCents += t.netCents; salesInCents += s.paymentCents; attributedSeconds += t.seconds;
+        if (!t.timeComplete) incompleteCount++;
+        if (t.netCents <= 0 && !hasLossSale) { hasLossSale = true; lossProductName = s.productName; }
+      }
+      const timeState = incompleteCount ? 'incomplete' : attributedSeconds ? 'complete' : 'zero_recorded';
+      const avgHourlyCents = timeState === 'complete' ? Math.round((netCents * 3600) / attributedSeconds) : null;
+      const priorNetCents = priorSales.length ? priorSales.reduce((a, s) => a + Core.saleTotals(s, state).netCents, 0) : null;
+      const deltaPct = priorNetCents !== null && priorNetCents > 0 ? Math.round(((netCents - priorNetCents) / priorNetCents) * 100) : null;
+      const status = netCents <= 0 ? 'red' : deltaPct !== null && deltaPct < -25 ? 'amber' : 'green';
+      const maxFlow = Math.max(salesInCents, expenseOutCents, 1);
+      return {empty:false, windowDays:days, status, netCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
+    }
+
+    function ranking(curSales, avg, mtr) {
+      const acc = new Map();
+      for (const s of curSales) for (const l of Core.saleLineTotals(s, state)) {
+        let r = acc.get(l.productId);
+        if (!r) acc.set(l.productId, r = {productId:l.productId, name:l.productName, unitsSold:0, revenueCents:0, netCents:0, seconds:0, incomplete:false});
+        r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.netCents += l.netCents; r.seconds += l.seconds;
+        if (!l.timeComplete) r.incomplete = true;
+      }
+      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, top3:[], allRows});
+      if (!acc.size) return emptyRank('none', []);
+      const rows = [...acc.values()].map(r => {
+        const finishedStock = Core.stock(state, r.productId), timeState = r.incomplete ? 'incomplete' : r.seconds ? 'complete' : 'zero_recorded';
+        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'blue', busyWork:false, barPct:0, isNegative:false};
+      });
+      if (rows.length === 1) return emptyRank('one_more', rows);
+      const medSec = median(rows.map(r => r.seconds)), hasAvg = avg !== null && avg > 0;
+      const lo = hasAvg ? Math.round(0.75 * avg) : 0, hi = hasAvg ? Math.round(1.10 * avg) : 0;
+      for (const r of rows) {
+        if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'blue';
+        else if (r.hourlyCents === null) r.payBarTone = 'neutral';
+        else if (r.netCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
+        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'amber';
+      }
+      rows.sort((a, b) => {
+        if (mtr === 'hourly') {
+          if ((a.hourlyCents !== null) !== (b.hourlyCents !== null)) return a.hourlyCents !== null ? -1 : 1;
+          if (a.hourlyCents !== null && b.hourlyCents !== a.hourlyCents) return b.hourlyCents - a.hourlyCents;
+        } else if (mtr === 'units' && b.unitsSold !== a.unitsSold) return b.unitsSold - a.unitsSold;
+        else if (mtr === 'revenue' && b.revenueCents !== a.revenueCents) return b.revenueCents - a.revenueCents;
+        return a.name.localeCompare(b.name);
+      });
+      const top3 = rows.slice(0, 3), showHairline = mtr === 'hourly' && hasAvg;
+      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...top3.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...top3.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
+      const hairlinePct = showHairline ? Math.min(100, Math.round((avg / maxVal) * 100)) : null;
+      for (const r of top3) {
+        const val = mtr === 'hourly' ? r.hourlyCents : mtr === 'units' ? r.unitsSold : r.revenueCents;
+        r.barPct = val === null ? 0 : Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
+        r.isNegative = mtr === 'hourly' && r.hourlyCents !== null && r.netCents <= 0;
+      }
+      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, top3, allRows:rows};
+    }
+
+    function actions() {
+      if (!products.length && !materials.length) return {empty:true, makeNext:[], buyNext:[], totalEstBuyCents:0, cashCents, showCashFooter:false, cashShortfall:false, allClear:false, showPartialReassurance:false};
+      const burnStart = now - 14 * DAY, byUrgency = (a, b, k) => ((a.tone === 'red' ? 0 : 1) - (b.tone === 'red' ? 0 : 1)) || ((a.daysLeft ?? a[k]) - (b.daysLeft ?? b[k])) || a.name.localeCompare(b.name);
+      const salesSpan = sales.length ? (now - minSale) / DAY : 0, useVel = salesSpan >= 7, sSales = Math.min(14, Math.max(7, Math.ceil(salesSpan))), u14 = new Map();
+      for (const e of sales) if (e.ts >= burnStart && e.ts <= now) for (const l of Core.saleLineTotals(e.row, state)) u14.set(l.productId, (u14.get(l.productId) || 0) + l.qty);
+      const makeNext = []; let hiddenP = 0;
+      for (const p of products) {
+        const st = Core.stock(state, p.id), sold14 = u14.get(p.id) || 0;
+        let tone, daysLeft = null, batchQty = null;
+        if (!useVel || !sold14) { if (!(prodIds.has(p.id) || soldIds.has(p.id)) || st > 2) { hiddenP++; continue; } tone = st <= 0 ? 'red' : 'amber'; }
+        else { const perDay = sold14 / sSales; daysLeft = st / perDay; batchQty = Math.max(1, Math.ceil(7 * perDay - st)); if (st <= 0 || daysLeft <= 3) tone = 'red'; else if (daysLeft <= 7) tone = 'amber'; else { hiddenP++; continue; } }
+        const draft = Core.productionDraft(state, p.id), missingMaterials = [];
+        let materialStatus = resaleOnly(p.id) ? 'resale' : 'no_recipe';
+        if (draft) {
+          if (draft.noMaterials || !draft.materials.length) materialStatus = 'ready';
+          else {
+            const scale = draft.qty > 0 ? (batchQty || draft.qty) / draft.qty : 1;
+            for (const req of draft.materials) {
+              const mat = matMap.get(req.materialId), need = r6(req.qty * scale);
+              if (!mat || mat.qty < need) missingMaterials.push({materialId:req.materialId, name:mat ? mat.name : '?', deficit:r6(need - (mat ? mat.qty : 0))});
+            }
+            materialStatus = missingMaterials.length ? 'missing' : 'ready';
+          }
+        }
+        makeNext.push({productId:p.id, name:p.name, stock:st, daysLeft, batchQty, tone, materialStatus, missingMaterials});
+      }
+      makeNext.sort((a, b) => byUrgency(a, b, 'stock'));
+
+      const prodSpan = Number.isFinite(minBatch) ? (now - minBatch) / DAY : 0, useBurn = prodSpan >= 7, sProd = Math.min(14, Math.max(7, Math.ceil(prodSpan))), m14 = new Map();
+      for (const e of batches) if (e.ts >= burnStart && e.ts <= now) for (const c of (e.row.consumptions || [])) m14.set(c.materialId, r6((m14.get(c.materialId) || 0) + c.qty));
+      const buyNext = []; let hiddenM = 0;
+      for (const m of materials) {
+        const used14 = m14.get(m.id) || 0;
+        let tone, daysLeft = null, buyQty = null, estCostCents = null;
+        if (!useBurn || !used14) { if (m.qty > 2) { hiddenM++; continue; } tone = m.qty <= 0 ? 'red' : 'amber'; }
+        else {
+          const perDay = used14 / sProd, rawNeed = Math.max(0, 7 * perDay - m.qty), uc = unitCost(m);
+          daysLeft = m.qty / perDay; buyQty = Math.round(rawNeed * 10) / 10;
+          estCostCents = uc !== null && rawNeed > 0 ? Math.round(rawNeed * uc) : null;
+          if (m.qty <= 0 || daysLeft <= 3) tone = 'red'; else if (daysLeft <= 7) tone = 'amber'; else { hiddenM++; continue; }
+        }
+        buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, daysLeft, buyQty, estCostCents, tone});
+      }
+      buyNext.sort((a, b) => byUrgency(a, b, 'qty'));
+      const priced = buyNext.filter(x => x.estCostCents !== null && x.estCostCents > 0);
+      const totalEstBuyCents = priced.reduce((s, x) => s + x.estCostCents, 0), showCashFooter = priced.length > 0;
+      const allClear = !makeNext.length && !buyNext.length;
+      return {empty:false, makeNext, buyNext, totalEstBuyCents, cashCents, showCashFooter, cashShortfall:showCashFooter && totalEstBuyCents > cashCents, allClear, showPartialReassurance:!allClear && (hiddenP > 0 || hiddenM > 0)};
+    }
+
+    function coach(w2, w3, c4) {
+      const C1_BADGE = {red:'Urgente', amber:'Atención', green:'Bien', info:'Bien'};
+      const c1 = (code, tone, extra, badgeKey) => ({code, tone, badgeKey:badgeKey || C1_BADGE[tone], ...extra});
+      if (!sales.length) return c1('EMPTY', 'info', {showHomeCta:true}, 'Empezar');
+      if (!w2.empty && w2.hasLossSale) return c1('P1_LOSS_SALE', 'red', {product:w2.lossProductName});
+      const rMake = c4.makeNext.find(x => x.tone === 'red');
+      if (rMake) {
+        if (rMake.materialStatus === 'resale') return c1('P1_BUY_RESALE', 'red', {product:rMake.name, qty:rMake.stock, batchQty:rMake.batchQty});
+        if (rMake.materialStatus === 'missing') return c1('P1_BUY_FIRST_TO_MAKE', 'red', {product:rMake.name, qty:rMake.stock, material:rMake.missingMaterials[0].name, batchQty:rMake.batchQty || 1});
+        if (rMake.daysLeft !== null && rMake.batchQty !== null) return c1('P1_MAKE_NOW', 'red', {product:rMake.name, qty:rMake.stock, days:formatDays(rMake.daysLeft), batchQty:rMake.batchQty});
+        return c1('P1_MAKE_FALLBACK', 'red', {product:rMake.name});
+      }
+      const rBuy = c4.buyNext.find(x => x.tone === 'red');
+      if (rBuy) {
+        if (rBuy.daysLeft !== null && rBuy.estCostCents !== null) return c1('P1_BUY_NOW', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit, days:formatDays(rBuy.daysLeft), buyQty:rBuy.buyQty, costCents:rBuy.estCostCents});
+        return c1('P1_BUY_FALLBACK', 'red', {material:rBuy.name, qty:rBuy.qty, unit:rBuy.unit});
+      }
+      if (c4.cashShortfall) {
+        return cashCents < 0 && tiedUpFinishedCostCents > 0
+          ? c1('P2_NEGATIVE_CASH_TIED_UP', 'amber', {cashCents, tiedUpCents:tiedUpFinishedCostCents, costCents:c4.totalEstBuyCents})
+          : c1('P2_RESTOCK_LIQUIDITY', 'amber', {costCents:c4.totalEstBuyCents, cashCents});
+      }
+      let shift = null;
+      for (const p of products) {
+        const d = Core.productionDraft(state, p.id), b = d && d.source === 'production' && !d.noMaterials && d.materials.length ? batchMap.get(d.sourceId) : null;
+        if (!b || b.costCents <= 0 || b.qty <= 0 || d.qty <= 0) continue;
+        let live = 0, miss = false;
+        for (const req of d.materials) { const mat = matMap.get(req.materialId), uc = mat ? unitCost(mat) : null; if (uc === null) { miss = true; break; } live += req.qty * uc; }
+        if (miss) continue;
+        const oldU = Math.round(b.costCents / b.qty), newU = Math.round(live / d.qty);
+        const pct = oldU > 0 ? Math.round(((newU - oldU) / oldU) * 100) : 0;
+        if (pct > 15 && (!shift || pct > shift.pct)) shift = {product:p.name, pct, oldUnitCents:oldU, newUnitCents:newU};
+      }
+      if (shift) return c1('P3_COST_SHIFT', 'amber', shift);
+      if (!w2.empty && w2.timeState === 'complete' && !w3.empty) {
+        const busy = w3.allRows.find(r => r.busyWork), top = w3.top3[0];
+        if (busy && top && busy.productId !== top.productId) return c1('P3_BUSY_WORK', 'amber', {product:busy.name, rateCents:busy.hourlyCents, avgRateCents:w2.avgHourlyCents, topProduct:top.name});
+      }
+      if (w2.empty) return c1('P4_NO_SALES_7D', 'info');
+      if (w2.deltaPct !== null && w2.deltaPct < -25) return c1('P4_PERIOD_DROP', 'amber', {pct:Math.abs(w2.deltaPct)});
+      if (w2.timeState !== 'complete') return c1('P4_INCOMPLETE_TIME_OK', 'green');
+      const top = (!w3.empty && w3.top3[0] && w3.top3[0].hourlyCents !== null) ? w3.top3[0] : w3.allRows.find(r => r.hourlyCents !== null);
+      return top ? c1(resaleOnly(top.productId) ? 'P4_TOP_RESALE' : 'P4_TOP_PRODUCT', 'green', {product:top.name, rateCents:top.hourlyCents, qty:top.finishedStock}) : c1('P4_INCOMPLETE_TIME_OK', 'green');
+    }
+
+    const w2 = earnings(7), a2 = periodDays === 7 ? w2 : earnings(periodDays);
+    const w3 = ranking(w2.curSales, w2.empty ? null : w2.avgHourlyCents, 'hourly');
+    const a3 = periodDays === 7 && metric === 'hourly' ? w3 : ranking(a2.curSales, a2.empty ? null : a2.avgHourlyCents, metric);
+    const card4 = actions(), card1 = coach(w2, w3, card4);
+    const {curSales: _s, ...card2} = a2;
+    const includesResale = batches.some(e => e.row.source === 'resale');
+    return {periodDays, metric, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
+  }
+
+  const BADGE = {red:['badge-agotado',ICONS.urgent], amber:['badge-alerta',ICONS.attention], green:['badge-ok',ICONS.ok], info:['resumen-badge-info',ICONS.info], clock:['badge-agotado',ICONS.clock]};
+  const CARD1_COPY = {
+    P1_BUY_RESALE: ['Quedan pocas unidades de {product} ({qty} listos).', 'Próximo paso: Revisa una compra de {product} para revender.'],
+    P4_TOP_RESALE: ['{product} es tu producto mejor pagado ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
+    EMPTY: ['Aún no hay ventas registradas para analizar tu negocio.', 'Próximo paso: Registra tu primera compra, fabricación o venta.'],
+    P1_LOSS_SALE: ['Al menos una venta de esta semana no cubrió el coste de materiales.', 'Próximo paso: Revisa el precio de venta de {product} antes de vender más.'],
+    P1_BUY_FIRST_TO_MAKE: ['Quedan pocas unidades de {product} ({qty} listos), pero falta {material}.', 'Próximo paso: Compra {material} primero para poder fabricar {batchQty} uds. de {product}.'],
+    P1_MAKE_NOW: ['Stock bajo de {product} ({qty} listos, ~{days} días) y tienes materiales.', 'Próximo paso: Fabrica un lote de {batchQty} uds. de {product}.'],
+    P1_MAKE_FALLBACK: ['Te quedaste sin unidades listas de {product}.', 'Próximo paso: Registra una fabricación de {product} para volver a vender.'],
+    P1_BUY_NOW: ['{material} se agotará pronto ({qty} {unit}, ~{days} días).', 'Próximo paso: Compra ~{buyQty} {unit} de {material} (~{cost}).'],
+    P1_BUY_FALLBACK: ['{material} está agotado o muy bajo ({qty} {unit}).', 'Próximo paso: Compra {material} antes de tu próxima fabricación.'],
+    P2_RESTOCK_LIQUIDITY: ['Reponer materiales cuesta ~{cost}, pero tu saldo registrado es {cash}.', 'Próximo paso: Vende stock listo antes de comprar, o compra solo lo urgente.'],
+    P2_NEGATIVE_CASH_TIED_UP: ['Tu saldo es {cash} porque tienes {tiedUp} en productos listos para vender.', 'Próximo paso: Vende stock disponible antes de gastar ~{cost} en materiales.'],
+    P3_COST_SHIFT: ['El coste de materiales de {product} subió un {pct}% (ahora {newCost}/ud. frente a {oldCost}).', 'Próximo paso: Revisa si el precio de {product} sigue dejando buen pago por hora.'],
+    P3_BUSY_WORK: ['{product} ocupa muchas horas pero deja solo {rate}/h (tu media: {avgRate}/h).', 'Próximo paso: Sube el precio de {product} o dedica más tiempo a {topProduct}.'],
+    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Este mes abajo o registra una nueva venta.'],
+    P4_PERIOD_DROP: ['Tus ganancias tras materiales bajaron un {pct}% frente a la semana anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
+    P4_TOP_PRODUCT: ['{product} es tu producto mejor pagado ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
+    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Caja e historial para ver tu pago por hora.']
+  };
+  const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
+
+  function renderResumenHTML(model, I18n, opts) {
+    const o = opts || {}, period = o.periodDays === 30 ? 30 : (model.periodDays === 30 ? 30 : 7);
+    const metric = o.metric || model.metric || 'hourly';
+    const tx = (k, p) => escapeHtml(I18n.t(k, p)), ul = (u, q) => I18n.unitLabel(u, q);
+    const bdg = (tone, lbl) => { const [cls, ico] = BADGE[tone] || BADGE.info; return `<span class="badge resumen-badge ${cls}">${ico}<span>${lbl}</span></span>`; };
+    const card = (cls, title, right, body) => `<section class="card resumen-card ${cls}"><div class="resumen-head"><h2 class="card-titulo">${tx(title)}</h2>${right || ''}</div>${body}</section>`;
+    const segBtn = (attr, val, on, key) => `<button type="button" class="resumen-seg-btn" data-resumen-${attr}="${val}" aria-pressed="${on}">${tx(key)}</button>`;
+
+    // Card 1: What to do now (period-independent)
+    const c1 = model.card1;
+    const [obsKey, actKey] = CARD1_COPY[c1.code] || CARD1_COPY.P4_INCOMPLETE_TIME_OK;
+    const baseParams = {
+      product:c1.product, material:c1.material, topProduct:c1.topProduct, days:c1.days, pct:c1.pct, batchQty:c1.batchQty,
+      qty:c1.unit ? formatQty(c1.qty) : c1.qty, buyQty:formatQty(c1.buyQty),
+      unit:c1.unit ? ul(c1.unit, c1.qty) : '', cost:formatMoney(c1.costCents), cash:formatMoney(c1.cashCents),
+      tiedUp:formatMoney(c1.tiedUpCents), newCost:formatMoney(c1.newUnitCents), oldCost:formatMoney(c1.oldUnitCents),
+      rate:formatMoney(c1.rateCents), avgRate:formatMoney(c1.avgRateCents)
+    };
+    const actParams = c1.code === 'P1_BUY_NOW' ? {...baseParams, unit:ul(c1.unit, c1.buyQty)} : baseParams;
+    const html1 = card(`resumen-c1 resumen-tone-${c1.tone}`, 'Qué hacer ahora', bdg(c1.tone, tx(c1.badgeKey)),
+      `<p class="resumen-obs">${tx(obsKey, baseParams)}</p><p class="resumen-act">${tx(actKey, actParams)}</p>${c1.showHomeCta ? `<button type="button" class="btn btn-verde btn-sm" data-resumen-nav="home">${tx('Ir a Inicio')}</button>` : ''}`);
+
+    // Card 4: What to make and buy (period-independent)
+    const c4 = model.card4;
+    let body4 = '';
+    if (c4.empty) body4 = `<p class="item-sub">${tx('Añade productos y materiales en Inicio para ver alertas de stock.')}</p>`;
+    else if (c4.allClear) body4 = `<p class="resumen-allclear">${ICONS.ok}<span>${tx('Todo al día. Tus productos y materiales tienen stock suficiente.')}</span></p>`;
+    else {
+      const makeHtml = c4.makeNext.length ? `<ul class="resumen-list">${c4.makeNext.map(x => {
+        const st = x.stock <= 0 ? tx('0 listos · Sin stock') : x.daysLeft !== null ? tx('{qty} listos · ~{days} días', {qty:x.stock, days:formatDays(x.daysLeft)}) : tx('{qty} listos · Stock bajo', {qty:x.stock});
+        const matBdg = x.materialStatus === 'resale' ? bdg('info', tx('Producto comprado para revender')) : x.materialStatus === 'ready' ? bdg('green', tx('Materiales listos'))
+          : x.materialStatus === 'no_recipe' ? bdg('info', tx('Sin receta guardada'))
+          : x.missingMaterials.length === 1 ? bdg('red', tx('Falta: {material}', {material:x.missingMaterials[0].name}))
+          : bdg('red', tx('Falta: {material} (+{more})', {material:x.missingMaterials[0].name, more:x.missingMaterials.length - 1}));
+        return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'))}</div><div class="item-sub">${st}</div>${x.batchQty !== null ? `<div class="resumen-suggest">${tx(x.materialStatus === 'resale' ? 'Reposición sugerida: {qty} uds.' : 'Lote sugerido: {qty} uds.', {qty:x.batchQty})}</div>` : ''}<div class="resumen-chips">${matBdg}</div></li>`;
+      }).join('')}</ul>` : `<p class="item-sub">${tx('Todos tus productos tienen stock suficiente.')}</p>`;
+
+      const buyHtml = c4.buyNext.length ? `<ul class="resumen-list">${c4.buyNext.map(x => {
+        const uq = ul(x.unit, x.qty), ub = ul(x.unit, x.buyQty);
+        const st = x.qty <= 0 ? tx('0 {unit} · Sin stock', {unit:uq}) : x.daysLeft !== null ? tx('Quedan {qty} {unit} · ~{days} días', {qty:formatQty(x.qty), unit:uq, days:formatDays(x.daysLeft)}) : tx('Quedan {qty} {unit} · Stock bajo', {qty:formatQty(x.qty), unit:uq});
+        const sug = x.buyQty !== null && x.buyQty > 0
+          ? `<div class="resumen-suggest">${x.estCostCents !== null ? tx('Comprar ~{qty} {unit} (~{cost})', {qty:formatQty(x.buyQty), unit:ub, cost:formatMoney(x.estCostCents)}) : tx('Comprar ~{qty} {unit} (coste no disponible)', {qty:formatQty(x.buyQty), unit:ub})}</div>` : '';
+        return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'))}</div><div class="item-sub">${st}</div>${sug}</li>`;
+      }).join('')}</ul>` : `<p class="item-sub">${tx('Tienes materiales suficientes por ahora.')}</p>`;
+
+      body4 = `<h3 class="resumen-sec">${tx(model.includesResale ? 'Preparar o reponer (productos)' : 'Fabricar pronto (productos)')}</h3>${makeHtml}<h3 class="resumen-sec">${tx('Comprar pronto (materiales)')}</h3>${buyHtml}`
+        + (c4.showCashFooter ? `<div class="resumen-cash-foot">${tx('Compra estimada: {cost} · Saldo: {cash}', {cost:formatMoney(c4.totalEstBuyCents), cash:formatMoney(c4.cashCents)})}</div>` : '')
+        + (c4.cashShortfall ? `<p class="resumen-shortfall">${ICONS.attention}<span>${tx('Tu saldo ({cash}) no cubre toda la compra estimada (~{cost}).', {cash:formatMoney(c4.cashCents), cost:formatMoney(c4.totalEstBuyCents)})}</span></p>` : '')
+        + (c4.showPartialReassurance ? `<p class="resumen-reassure">${tx('El resto de productos y materiales tienen stock suficiente.')}</p>` : '');
+    }
+    const html4 = card('resumen-c4', 'Qué fabricar y comprar', c4.allClear ? bdg('green', tx('Bien')) : '', body4);
+
+    // Sticky period toggle (governs Cards 2 & 3 only)
+    const periodBar = `<div class="resumen-period-bar"><p class="resumen-period-scope">${tx('Periodo de ventas y pagos')}</p><div class="resumen-seg" role="group" aria-label="${tx('Últimos 7 días')} / ${tx('Últimos 30 días')}">${segBtn('period', 7, period === 7, 'Últimos 7 días')}${segBtn('period', 30, period === 30, 'Últimos 30 días')}</div></div>`;
+
+    // Card 2 separates attributed sales performance from actual payments.
+    const c2 = model.card2;
+    const hourlyButton = value => `<button type="button" class="resumen-kpi-box resumen-hourly-help" data-resumen-help aria-haspopup="dialog" aria-controls="hourly-help-dialog"><span>${tx('Rendimiento de las ventas por hora')} <span class="help-mark" aria-hidden="true">?</span></span>${value}</button>`;
+    const foot2 = `<div class="resumen-foot"><span>${tx('Stock actual listo para vender: {qty} uds.', {qty:c2.readyUnitsTotal})}</span><span>${tx('Después del coste de productos vendidos; no descuenta alquiler ni otros gastos.')}</span></div>`;
+    let body2 = `<p class="item-sub">${tx('Sin ventas en este periodo. Registra una venta para ver tus ganancias.')}</p>`;
+    if (!c2.empty) {
+      const payVal = c2.timeState === 'complete' ? `<strong>${formatMoney(c2.avgHourlyCents)}/h</strong>`
+        : c2.timeState === 'incomplete' ? bdg('info', tx('Tiempo incompleto'))
+        : `<span class="resumen-muted">${tx('Sin duración registrada')}</span>`;
+      const infoBox = c2.timeState === 'incomplete'
+        ? `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Caja e historial')}</button></div>` : '';
+      body2 = `<div class="resumen-kpi-lbl">${tx('Resultado tras costes de productos')}</div><div class="resumen-kpi-val resumen-val-${c2.status}">${formatMoney(c2.netCents)}</div>`
+        + (c2.deltaPct !== null ? `<div class="resumen-delta">${tx('{delta} vs. periodo anterior', {delta:(c2.deltaPct > 0 ? '+' : '') + c2.deltaPct + '%'})}</div>` : '')
+        + `<div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo asignado a estas ventas')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div>${hourlyButton(payVal)}</div>`
+        + infoBox;
+    }
+    body2 += foot2;
+    const barRow = (key, amt, cls, pct) => `<div class="resumen-flow"><div class="resumen-flow-top"><span>${tx(key)}</span><strong>${formatMoney(amt)}</strong></div><div class="resumen-track"><span class="resumen-fill ${cls}" style="width:${pct}%"></span></div></div>`;
+    body2 += `<section class="resumen-payments" aria-label="${tx('Cobros y pagos registrados')}"><h3 class="resumen-sec">${tx('Cobros y pagos registrados')}</h3><div class="resumen-flows">${barRow('Ventas',c2.salesInCents,'resumen-bar-green',c2.salesBarPct)}${barRow('Gastos',c2.expenseOutCents,'resumen-bar-red',c2.expenseBarPct)}</div><p class="resumen-footnote">${tx('Los gastos incluyen compras y otros pagos. No equivalen al coste de los productos vendidos.')}</p></section>`;
+    const c2Badge = c2.empty ? '' : bdg(c2.status, tx(c2.status === 'red' ? 'Pérdida' : c2.status === 'amber' ? 'Bajó' : 'Bien'));
+    const html2 = card('resumen-c2', 'Rendimiento de las ventas', c2Badge, body2);
+
+    // Card 3: Product comparison (no High/Normal/Low pay pills)
+    const c3 = model.card3;
+    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(C3_SUB[metric] || C3_SUB.hourly)}</p>`;
+    let body3 = '';
+    if (c3.empty) {
+      body3 = `<p class="item-sub">${tx(c3.reason === 'one_more' ? 'Vende 1 producto distinto más en este periodo para compararlos.' : 'Vende al menos 2 productos distintos para ver cuál rinde mejor.')}</p>`;
+    } else {
+      const clampPct = c3.hairlinePct !== null ? Math.max(14, Math.min(86, c3.hairlinePct)) : 50;
+      const line = c3.showHairline ? `<span class="resumen-hairline" style="left:${c3.hairlinePct}%" aria-hidden="true"></span>` : '';
+      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span></div>` : '';
+      body3 = `${avgPill}<ol class="resumen-list resumen-p-list">${c3.top3.map((r, i) => {
+        const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Sin duración registrada'))
+          : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);
+        const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:r.unitsSold, hours:formatHours(r.seconds)});
+        const stTag = r.finishedStock <= 0 ? bdg('red', tx('Sin stock')) : bdg(r.stockTone, tx('{qty} listos', {qty:r.finishedStock}));
+        return `<li class="resumen-p-row"><div class="resumen-p-top"><span class="item-nombre">#${i + 1} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="width:${r.barPct}%"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
+      }).join('')}</ol>`;
+    }
+    const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
+
+    return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${periodBar}${html2}${html3}`;
+  }
+
+  return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, escapeHtml, ICONS};
+});
