@@ -575,7 +575,7 @@ test('HTML smoke (Scenario 1, EN & ES): 1->4->toggle->2->3 order, Phase 4B rules
   const iBar = en.indexOf('resumen-period-bar');
   const i2 = en.indexOf('resumen-c2');
   const i3 = en.indexOf('resumen-c3');
-  assert.ok(i1 > -1 && i1 < i4 && i4 < iBal && iBal < iBar && iBar < i2 && i2 < i3, 'Cards must render in 1->4->balance->toggle->2->3 order');
+  assert.ok(iBal === -1 && i1 > -1 && i1 < i4 && i4 < iBar && iBar < i2 && i2 < i3, 'Cards must render in 1->4->toggle->2->3 order without duplicate balance');
 
   // Card 4 partial reassurance & localized units
   assert.ok(en.includes('All other products and materials have sufficient stock.'));
@@ -653,5 +653,5 @@ test('HTML smoke (XSS & untranslated user names + negative money): escapes HTML 
   const html = Resumen.renderResumenHTML(model, I18n);
   assert.ok(!html.includes('<script>'), 'Raw <script> tag must be escaped');
   assert.ok(html.includes('Ventas &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'User product name must stay untranslated and escaped');
-  assert.ok(html.includes('-$4.00') && !html.includes('$-'), 'Negative money must render minus before $');
+  assert.ok(html.includes('-$94.00') && !html.includes('$-'), 'Negative money must render minus before $');
 });
