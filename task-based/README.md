@@ -233,3 +233,13 @@ The aggregate sales return per hour and its help now live only on Summary. Cash 
 The selectors read Last 7 days / Last 30 days, labelled Period for sales and payments. Stock is explicitly current stock. What to do now and the stock/action list were retained unchanged. Payment bars are separately headed Recorded money in and out and labelled Sales / Expenses. Expenses means all confirmed purchase payments plus other paid expenses (as confirmed by the user), using actual payment dates where recorded, ignoring removed/unpaid entries and unconfirmed reminders. Flows appear even with no sales. These outflows do not change the earnings-after-product-costs or hourly formulas.
 
 140 developer checks passed. Browser checks verified preserved demo cash120, earnings280, hourly350/h and flow totals360/240; removal of the Cash hourly card; selected-window help (7 and30days); EN/ES; period-toggle focus; and no horizontal overflow in reviewed320/360px EN and320px ES iframe layouts. No business records were modified. Latest local build2.27.1; no GitHub publication or participant validation included.
+
+
+## Local v2.28.0 — 2 December 2026: one cash/sales card and All time
+
+At Alexander's request, Summary now combines the previous cash module with the lower sales/payments card. All time is the initial selection and shows Core's cumulative recorded cash balance; 7/30-day selections show explicitly labelled recorded cash change for that local-calendar window. Sales and Expenses replace duplicate Money in/Money out figures, and the Sales − (purchases + expenses) formula remains visible. Hourly return, its worked example and product ranking continue to use sold-product costs and attributed time; they are not derived from cash. All time includes older records and has no previous-period comparison. What to do now and current-inventory guidance remain independent of the selected period. History now uses a history/clock icon. These are local changes, not a GitHub Pages release or participant test results. Validation: 156 automated checks; 320/360px EN/ES layout and period/help interactions checked with existing browser records preserved.
+
+
+## Published release v2.28.1 — 2 December 2026
+
+Includes the pending-order fallback correction, aligned Inventory action buttons, History clock icon, combined cash/sales card, All time filter, and corrected label/value order in hourly help. Prior sections describe intermediate local states. Business records are excluded from publication. Verification: 156 automated checks; mobile ES/EN period/help checks. This is developer verification, not new participant evaluation.
