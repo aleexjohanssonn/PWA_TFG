@@ -123,9 +123,9 @@ test('compat fix: unified local calendar-day 7d/30d boundaries align sales, purc
 });
 test('compat fix: synced Card 1 copy (P4_NO_SALES_7D, P1_LOSS_SALE, P4_TOP_RESALE)',()=>{
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
- // P4_NO_SALES_7D -> references Last 30 days, never This month
+ // P4_NO_SALES_7D -> references 30 days or All time, never This month
  const r1=runner(),p1=r1.run('product',{name:'Seasonal'});r1.run('produce',{productId:p1.id,qty:10,minutes:60,noMaterials:true,materials:[]},20);r1.run('sell',{productId:p1.id,qty:1,payment:20,minutes:0},15);
- const h1=R.renderResumenHTML(model(r1.state),L);assert.ok(h1.includes('Last 30 days')&&!h1.includes('This month'));
+ const h1=R.renderResumenHTML(model(r1.state),L);assert.ok(h1.includes('30 days or All time')&&!h1.includes('This month'));
  // P1_LOSS_SALE on resale -> references product costs, never material costs
  const r2=runner(),p2=r2.run('product',{name:'Resold'});r2.run('resale',{productId:p2.id,qty:5,payment:100});r2.run('sell',{productId:p2.id,qty:1,payment:10,minutes:0});
  const h2=R.renderResumenHTML(model(r2.state),L);assert.ok(h2.includes('product costs')&&!h2.includes('material costs'));

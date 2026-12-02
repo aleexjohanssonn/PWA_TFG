@@ -441,7 +441,7 @@ test('Edge (a): all sales blank time (seconds===0, timeKnown===true) -> timeStat
   assert.equal(m.card2.timeState, 'zero_recorded');
   assert.equal(m.card2.incompleteCount, 0);
   assert.equal(m.card2.avgHourlyCents, null);
-  assert.equal(m.card1.code, 'P4_INCOMPLETE_TIME_OK');
+  assert.equal(m.card1.code, 'P4_ZERO_TIME_OK');
 });
 
 test('Edge (b): 1 of 3 products timeKnown:false -> Card 3 hides hairline, neutral blue bars, no busyWork', () => {

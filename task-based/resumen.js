@@ -200,7 +200,7 @@
             pendingCovered = true; tone = 'info'; buyQty = null; estCostCents = null;
           } else {
             const uncoveredNeed = Math.max(0, r6(rawNeed - pendingQty));
-            buyQty = Math.round(uncoveredNeed * 10) / 10;
+            buyQty = uncoveredNeed > 0 ? (uncoveredNeed < 0.1 ? Math.max(0.01, Math.round(uncoveredNeed * 100) / 100) : Math.round(uncoveredNeed * 10) / 10) : 0;
             estCostCents = uc !== null && uncoveredNeed > 0 ? Math.round(uncoveredNeed * uc) : null;
           }
         }
@@ -255,6 +255,7 @@
       }
       if (w2.empty) return c1('P4_NO_SALES_7D', 'info');
       if (w2.deltaPct !== null && w2.deltaPct < -25) return c1('P4_PERIOD_DROP', 'amber', {pct:Math.abs(w2.deltaPct)});
+      if (w2.timeState === 'zero_recorded') return c1('P4_ZERO_TIME_OK', 'green');
       if (w2.timeState !== 'complete') return c1('P4_INCOMPLETE_TIME_OK', 'green');
       const top = (!w3.empty && w3.top3[0] && w3.top3[0].hourlyCents !== null) ? w3.top3[0] : w3.allRows.find(r => r.hourlyCents !== null);
       return top ? c1(resaleOnly(top.productId) ? 'P4_TOP_RESALE' : 'P4_TOP_PRODUCT', 'green', {product:top.name, rateCents:top.hourlyCents, qty:top.finishedStock}) : c1('P4_INCOMPLETE_TIME_OK', 'green');
@@ -285,9 +286,10 @@
     P2_NEGATIVE_CASH_TIED_UP: ['Tu saldo registrado es negativo ({cash}). También tienes {tiedUp} en productos listos para vender.', 'Próximo paso: Vende stock disponible antes de gastar ~{cost} en materiales.'],
     P3_COST_SHIFT: ['El coste de materiales de {product} subió un {pct}% (ahora {newCost}/ud. frente a {oldCost}).', 'Próximo paso: Revisa si el precio de {product} sigue dejando buen rendimiento por hora.'],
     P3_BUSY_WORK: ['{product} ocupa muchas horas pero deja solo {rate}/h (tu media: {avgRate}/h).', 'Próximo paso: Sube el precio de {product} o dedica más tiempo a {topProduct}.'],
-    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Últimos 30 días abajo o registra una nueva venta.'],
+    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa 30 días o Todo abajo, o registra una nueva venta.'],
     P4_PERIOD_DROP: ['Tu resultado tras costes de productos bajó un {pct}% frente al periodo anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
     P4_TOP_PRODUCT: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
+    P4_ZERO_TIME_OK: ['Tus ventas recientes son positivas, sin tiempo registrado.', 'Próximo paso: Registra el tiempo si quieres comparar tu rendimiento por hora.'],
     P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Historial para ver tu rendimiento de ventas por hora.']
   };
   const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
@@ -322,11 +324,13 @@
     else {
       const makeHtml = c4.makeNext.length ? `<ul class="resumen-list">${c4.makeNext.map(x => {
         const st = x.stock <= 0 ? tx('0 listos · Sin stock') : x.daysLeft !== null ? tx('{qty} listos · ~{days} días', {qty:x.stock, days:formatDays(x.daysLeft)}) : tx('{qty} listos · Stock bajo', {qty:x.stock});
+        const uncovered = x.missingMaterials.filter(m => m.uncoveredDeficit > 0);
+        const missList = uncovered.length ? uncovered : x.missingMaterials;
         const matBdg = x.materialStatus === 'resale' ? bdg('info', tx('Producto comprado para revender')) : x.materialStatus === 'ready' ? bdg('green', tx('Materiales listos'))
           : x.materialStatus === 'pending' ? bdg('info', tx('Entrega pendiente'))
           : x.materialStatus === 'no_recipe' ? bdg('info', tx('Sin receta guardada'))
-          : x.missingMaterials.length === 1 ? bdg('red', tx('Falta: {material}', {material:x.missingMaterials[0].name}))
-          : bdg('red', tx('Falta: {material} (+{more})', {material:x.missingMaterials[0].name, more:x.missingMaterials.length - 1}));
+          : missList.length === 1 ? bdg('red', tx('Falta: {material}', {material:missList[0].name}))
+          : bdg('red', tx('Falta: {material} (+{more})', {material:missList[0].name, more:missList.length - 1}));
         return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'))}</div><div class="item-sub">${st}</div>${x.batchQty !== null ? `<div class="resumen-suggest">${tx(x.materialStatus === 'resale' ? 'Reposición sugerida: {qty} uds.' : 'Lote sugerido: {qty} uds.', {qty:x.batchQty})}</div>` : ''}<div class="resumen-chips">${matBdg}</div></li>`;
       }).join('')}</ul>` : `<p class="item-sub">${tx('Todos tus productos tienen stock suficiente.')}</p>`;
 
