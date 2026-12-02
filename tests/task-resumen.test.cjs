@@ -1,0 +1,655 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const Core = require('../task-based/core.js');
+const Resumen = require('../task-based/resumen.js');
+
+const DAY_MS = 86400000;
+const REF_NOW_MS = Date.parse('2026-12-01T12:00:00.000Z');
+
+const NAMES = {
+  pPeq: 'Small Candle',
+  pGra: 'Large Premium Candle',
+  pMini: 'Mini Candle Set (x3)',
+  mCera: 'Vegetable wax',
+  mPabilo: 'Wicks',
+  mFrasco: 'Glass jars',
+  mEsen: 'Fragrance oil',
+  mEnv: 'Mini containers'
+};
+
+function createRunner(nowMs = REF_NOW_MS) {
+  let state = Core.empty();
+  const refs = {};
+  const tables = {
+    product: 'products',
+    purchase: 'purchases',
+    produce: 'batches',
+    sell: 'sales',
+    sellCart: 'sales'
+  };
+
+  function run(cmd, input, daysAgo, offsetMin = 0, refKey = null) {
+    const out = Core.apply(state, cmd, input);
+    state = out.state;
+    const table = tables[cmd];
+    if (table) {
+      const created = state[table].find(r => r.id === out.result.id);
+      if (created && daysAgo !== undefined) {
+        created.createdAt = new Date(nowMs - Math.round(daysAgo * DAY_MS) - offsetMin * 60000).toISOString();
+      }
+      if (cmd === 'purchase' && created) {
+        const mat = state.materials.find(m => m.id === out.result.materialId);
+        if (mat && Date.parse(mat.createdAt) > Date.parse(created.createdAt)) {
+          mat.createdAt = created.createdAt;
+        }
+      }
+    }
+    if (refKey) refs[refKey] = cmd === 'purchase' ? out.result.materialId : out.result.id;
+    Core.validate(state);
+    return out.result;
+  }
+
+  return {
+    get state() { return state; },
+    refs,
+    run
+  };
+}
+
+function buildScenario1(nowMs = REF_NOW_MS) {
+  const r = createRunner(nowMs);
+  const { refs } = r;
+
+  r.run('product', { name: NAMES.pPeq }, 27.5, 50, 'pPeq');
+  r.run('product', { name: NAMES.pGra }, 27.5, 49, 'pGra');
+  r.run('product', { name: NAMES.pMini }, 27.5, 48, 'pMini');
+
+  r.run('purchase', { name: NAMES.mCera, qty: 16, unit: 'kg', payment: 64.0 }, 27.4, 40, 'mCera');
+  r.run('purchase', { name: NAMES.mPabilo, qty: 200, unit: 'unidades', payment: 14.0 }, 27.4, 39, 'mPabilo');
+  r.run('purchase', { name: NAMES.mFrasco, qty: 20, unit: 'unidades', payment: 90.0 }, 27.4, 38, 'mFrasco');
+  r.run('purchase', { name: NAMES.mEsen, qty: 1500, unit: 'gramos', payment: 81.0 }, 27.4, 37, 'mEsen');
+  r.run('purchase', { name: NAMES.mEnv, qty: 72, unit: 'unidades', payment: 86.4 }, 27.4, 36, 'mEnv');
+
+  // Early batches (outside 14d burn window)
+  r.run('produce', {
+    productId: refs.pGra, qty: 7, minutes: 525, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 3.85 }, { materialId: refs.mPabilo, qty: 14 },
+      { materialId: refs.mFrasco, qty: 7 }, { materialId: refs.mEsen, qty: 420 }
+    ]
+  }, 27.2, 30);
+  r.run('produce', {
+    productId: refs.pPeq, qty: 8, minutes: 480, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 2.2 }, { materialId: refs.mPabilo, qty: 8 },
+      { materialId: refs.mFrasco, qty: 8 }, { materialId: refs.mEsen, qty: 240 }
+    ]
+  }, 27.2, 20);
+  r.run('produce', {
+    productId: refs.pMini, qty: 8, minutes: 600, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 2.4 }, { materialId: refs.mPabilo, qty: 24 },
+      { materialId: refs.mEsen, qty: 240 }, { materialId: refs.mEnv, qty: 24 }
+    ]
+  }, 27.2, 10);
+
+  // Week 1 & 2 sales
+  const earlySales = [
+    ['pGra', 38.0, 26.2], ['pPeq', 19.99, 25.8], ['pPeq', 19.99, 25.1], ['pMini', 16.5, 24.7],
+    ['pGra', 38.0, 24.2], ['pPeq', 19.99, 23.4], ['pMini', 16.5, 23.1], ['pPeq', 19.99, 22.3],
+    ['pGra', 38.0, 21.5], ['pMini', 16.5, 21.2],
+    ['pGra', 38.0, 20.2], ['pPeq', 19.99, 19.5], ['pMini', 16.5, 19.1], ['pGra', 38.0, 18.4],
+    ['pPeq', 19.99, 18.1], ['pGra', 38.0, 16.5], ['pPeq', 19.99, 16.2], ['pPeq', 19.99, 15.4],
+    ['pMini', 16.5, 15.1], ['pGra', 38.0, 14.6]
+  ];
+  for (const [key, payment, daysAgo] of earlySales) {
+    r.run('sell', { productId: refs[key], qty: 1, payment, minutes: 0, timeKnown: true }, daysAgo);
+  }
+
+  // Mid-month restocks (inside 30d, outside 7d)
+  r.run('purchase', { name: NAMES.mCera, qty: 12, unit: 'kg', payment: 48.0 }, 14.4, 30);
+  r.run('purchase', { name: NAMES.mFrasco, qty: 15, unit: 'unidades', payment: 67.5 }, 14.4, 20);
+  r.run('purchase', { name: NAMES.mEsen, qty: 1000, unit: 'gramos', payment: 54.0 }, 14.4, 10);
+
+  // Recent 14d production batches
+  r.run('produce', {
+    productId: refs.pGra, qty: 7, minutes: 525, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 3.85 }, { materialId: refs.mPabilo, qty: 14 },
+      { materialId: refs.mFrasco, qty: 7 }, { materialId: refs.mEsen, qty: 420 }
+    ]
+  }, 13.3, 20);
+  r.run('produce', {
+    productId: refs.pPeq, qty: 10, minutes: 600, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 2.75 }, { materialId: refs.mPabilo, qty: 10 },
+      { materialId: refs.mFrasco, qty: 10 }, { materialId: refs.mEsen, qty: 300 }
+    ]
+  }, 13.3, 10);
+  r.run('produce', {
+    productId: refs.pMini, qty: 15, minutes: 1125, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 4.5 }, { materialId: refs.mPabilo, qty: 45 },
+      { materialId: refs.mEsen, qty: 450 }, { materialId: refs.mEnv, qty: 45 }
+    ]
+  }, 11.4, 10);
+
+  // Prior week sales (14d..7d)
+  const priorWeekSales = [
+    ['pGra', 38.0, 13.1], ['pPeq', 19.99, 12.6], ['pPeq', 19.99, 12.2], ['pMini', 16.5, 11.8],
+    ['pGra', 38.0, 11.1], ['pMini', 16.5, 10.6], ['pPeq', 19.99, 10.1], ['pMini', 16.5, 9.6],
+    ['pGra', 38.0, 9.2], ['pPeq', 19.99, 8.5], ['pMini', 16.5, 8.1], ['pGra', 38.0, 7.4],
+    ['pMini', 16.5, 7.2]
+  ];
+  for (const [key, payment, daysAgo] of priorWeekSales) {
+    r.run('sell', { productId: refs[key], qty: 1, payment, minutes: 0, timeKnown: true }, daysAgo);
+  }
+
+  // Current week sales (7d..0d, including multi-product sellCart)
+  const weekSales = [
+    ['pGra', 38.0, 6.2], ['pPeq', 19.99, 5.7], ['pPeq', 19.99, 5.1], ['pMini', 16.5, 4.6],
+    ['pGra', 38.0, 4.1], ['pMini', 16.5, 3.5], ['pMini', 16.5, 3.1]
+  ];
+  for (const [key, payment, daysAgo] of weekSales) {
+    r.run('sell', { productId: refs[key], qty: 1, payment, minutes: 0, timeKnown: true }, daysAgo);
+  }
+  r.run('sellCart', {
+    items: [
+      { productId: refs.pGra, qty: 1, unitPrice: 38.0 },
+      { productId: refs.pPeq, qty: 1, unitPrice: 19.99 }
+    ],
+    payment: 57.99,
+    minutes: 0,
+    timeKnown: true
+  }, 2.2);
+  r.run('sell', { productId: refs.pMini, qty: 1, payment: 16.5, minutes: 0, timeKnown: true }, 1.6);
+  r.run('sell', { productId: refs.pMini, qty: 1, payment: 16.5, minutes: 0, timeKnown: true }, 0.8);
+  r.run('sell', { productId: refs.pPeq, qty: 1, payment: 19.99, minutes: 0, timeKnown: true }, 0.3);
+
+  // Recent mini-container price jump purchase ($1.70/unit vs $1.20/unit)
+  r.run('purchase', { name: NAMES.mEnv, qty: 27, unit: 'unidades', payment: 45.9 }, 0.1);
+
+  return r;
+}
+
+function buildScenario2(nowMs = REF_NOW_MS) {
+  const r = buildScenario1(nowMs);
+  const { refs } = r;
+
+  r.run('purchase', { name: NAMES.mFrasco, qty: 22, unit: 'unidades', payment: 99.0 }, 0.05, 12);
+  r.run('purchase', { name: NAMES.mEsen, qty: 1000, unit: 'gramos', payment: 54.0 }, 0.05, 10);
+  r.run('purchase', { name: NAMES.mCera, qty: 5, unit: 'kg', payment: 20.0 }, 0.05, 8);
+
+  r.run('produce', {
+    productId: refs.pGra, qty: 6, minutes: 450, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 3.3 }, { materialId: refs.mPabilo, qty: 12 },
+      { materialId: refs.mFrasco, qty: 6 }, { materialId: refs.mEsen, qty: 360 }
+    ]
+  }, 0.03, 5);
+  r.run('produce', {
+    productId: refs.pPeq, qty: 4, minutes: 240, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 1.1 }, { materialId: refs.mPabilo, qty: 4 },
+      { materialId: refs.mFrasco, qty: 4 }, { materialId: refs.mEsen, qty: 120 }
+    ]
+  }, 0.02, 2);
+
+  return r;
+}
+
+function buildScenario4(nowMs = REF_NOW_MS) {
+  const r = createRunner(nowMs);
+  const { refs } = r;
+
+  r.run('product', { name: NAMES.pPeq }, 2.8, 30, 'pPeq');
+  r.run('purchase', { name: NAMES.mCera, qty: 4, unit: 'kg', payment: 16.0 }, 2.7, 25, 'mCera');
+  r.run('purchase', { name: NAMES.mPabilo, qty: 20, unit: 'unidades', payment: 1.4 }, 2.7, 24, 'mPabilo');
+  r.run('purchase', { name: NAMES.mFrasco, qty: 7, unit: 'unidades', payment: 31.5 }, 2.7, 23, 'mFrasco');
+  r.run('purchase', { name: NAMES.mEsen, qty: 200, unit: 'gramos', payment: 10.8 }, 2.7, 22, 'mEsen');
+
+  r.run('produce', {
+    productId: refs.pPeq, qty: 2, minutes: 120, timeKnown: true,
+    materials: [
+      { materialId: refs.mCera, qty: 0.55 }, { materialId: refs.mPabilo, qty: 2 },
+      { materialId: refs.mFrasco, qty: 2 }, { materialId: refs.mEsen, qty: 60 }
+    ]
+  }, 2.5, 15);
+  r.run('produce', {
+    productId: refs.pPeq, qty: 3, minutes: 0, timeKnown: false,
+    materials: [
+      { materialId: refs.mCera, qty: 0.825 }, { materialId: refs.mPabilo, qty: 3 },
+      { materialId: refs.mFrasco, qty: 3 }, { materialId: refs.mEsen, qty: 90 }
+    ]
+  }, 1.8, 10);
+
+  r.run('sell', { productId: refs.pPeq, qty: 1, payment: 19.99, minutes: 0, timeKnown: true }, 2.1);
+  r.run('sell', { productId: refs.pPeq, qty: 1, payment: 19.99, minutes: 0, timeKnown: true }, 1.4);
+  r.run('sell', { productId: refs.pPeq, qty: 1, payment: 19.99, minutes: 0, timeKnown: true }, 0.4);
+
+  return r;
+}
+
+function assertNoInvalidNumbers(value, path = 'root') {
+  if (typeof value === 'number') {
+    assert.ok(Number.isFinite(value), `Non-finite number at ${path}: ${value}`);
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => assertNoInvalidNumbers(item, `${path}[${i}]`));
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) assertNoInvalidNumbers(v, `${path}.${k}`);
+  }
+}
+
+test('Scenario 1 (7d This week): active crisis, two-tier stock, busy-work, and sellCart expansion', () => {
+  const { state } = buildScenario1();
+  const snapshotBefore = JSON.stringify(state);
+
+  const m = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assert.equal(JSON.stringify(state), snapshotBefore, 'computeResumenModel must never mutate state');
+  assertNoInvalidNumbers(m);
+
+  // Card 1
+  assert.equal(m.card1.code, 'P1_BUY_FIRST_TO_MAKE');
+  assert.equal(m.card1.tone, 'red');
+  assert.equal(m.card1.product, NAMES.pGra);
+  assert.equal(m.card1.material, NAMES.mFrasco);
+  assert.equal(m.card1.batchQty, 4);
+
+  // Card 4
+  assert.equal(m.card4.empty, false);
+  assert.equal(m.card4.allClear, false);
+  assert.equal(m.card4.makeNext.length, 2);
+  assert.equal(m.card4.makeNext[0].name, NAMES.pGra);
+  assert.equal(m.card4.makeNext[0].tone, 'red');
+  assert.equal(m.card4.makeNext[0].stock, 0);
+  assert.equal(m.card4.makeNext[0].batchQty, 4);
+  assert.equal(m.card4.makeNext[0].materialStatus, 'missing');
+  assert.equal(m.card4.makeNext[0].missingMaterials[0].name, NAMES.mFrasco);
+
+  assert.equal(m.card4.makeNext[1].name, NAMES.pPeq);
+  assert.equal(m.card4.makeNext[1].tone, 'amber');
+  assert.equal(m.card4.makeNext[1].stock, 2);
+  assert.equal(Resumen.formatDays(m.card4.makeNext[1].daysLeft), '3.5');
+  assert.equal(m.card4.makeNext[1].batchQty, 2);
+  assert.equal(m.card4.makeNext[1].materialStatus, 'ready');
+
+  assert.equal(m.card4.buyNext.length, 2);
+  assert.equal(m.card4.buyNext[0].name, NAMES.mFrasco);
+  assert.equal(m.card4.buyNext[0].tone, 'red');
+  assert.equal(m.card4.buyNext[0].qty, 3);
+  assert.equal(Resumen.formatDays(m.card4.buyNext[0].daysLeft), '2.5');
+  assert.equal(m.card4.buyNext[0].buyQty, 5.5);
+  assert.equal(m.card4.buyNext[0].estCostCents, 2475);
+
+  assert.equal(m.card4.buyNext[1].name, NAMES.mEsen);
+  assert.equal(m.card4.buyNext[1].tone, 'amber');
+  assert.equal(m.card4.buyNext[1].qty, 430);
+  assert.equal(Resumen.formatDays(m.card4.buyNext[1].daysLeft), '5.1');
+  assert.equal(m.card4.buyNext[1].buyQty, 155);
+  assert.equal(m.card4.buyNext[1].estCostCents, 837);
+
+  assert.equal(m.card4.totalEstBuyCents, 3312);
+  assert.equal(m.card4.cashCents, 54854);
+  assert.equal(m.card4.cashShortfall, false);
+  assert.equal(m.card4.showCashFooter, true);
+  assert.equal(m.card4.showPartialReassurance, true);
+
+  // Card 2
+  assert.equal(m.card2.empty, false);
+  assert.equal(m.card2.status, 'green');
+  assert.equal(m.card2.netCents, 18391);
+  assert.equal(m.card2.deltaPct, -13);
+  assert.equal(m.card2.attributedSeconds, 50400);
+  assert.equal(Resumen.formatHours(m.card2.attributedSeconds), '14');
+  assert.equal(m.card2.avgHourlyCents, 1314);
+  assert.equal(m.card2.salesInCents, 27646);
+  assert.equal(m.card2.purchaseOutCents, 4590);
+  assert.equal(m.card2.readyUnitsTotal, 10);
+  assert.equal(m.card2.timeState, 'complete');
+
+  // Card 3 (hourly)
+  assert.equal(m.card3.empty, false);
+  assert.equal(m.card3.showHairline, true);
+  assert.equal(m.card3.hairlinePct, 59);
+  assert.deepEqual(m.card3.top3.map(r => r.name), [NAMES.pGra, NAMES.pPeq, NAMES.pMini]);
+  assert.deepEqual(m.card3.top3.map(r => r.hourlyCents), [2234, 1270, 790]);
+  assert.deepEqual(m.card3.top3.map(r => r.barPct), [100, 57, 35]);
+  assert.deepEqual(m.card3.top3.map(r => r.payBarTone), ['green', 'amber', 'red']);
+  assert.deepEqual(m.card3.top3.map(r => r.finishedStock), [0, 2, 8]);
+  assert.deepEqual(m.card3.top3.map(r => r.busyWork), [false, false, true]);
+
+  // Card 3 (units & revenue metrics)
+  const mUnits = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'units', nowMs: REF_NOW_MS });
+  assert.equal(mUnits.card3.showHairline, false);
+  assert.deepEqual(mUnits.card3.top3.map(r => [r.name, r.unitsSold]), [
+    [NAMES.pMini, 5], [NAMES.pPeq, 4], [NAMES.pGra, 3]
+  ]);
+
+  const mRev = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'revenue', nowMs: REF_NOW_MS });
+  assert.equal(mRev.card3.showHairline, false);
+  assert.deepEqual(mRev.card3.top3.map(r => [r.name, r.revenueCents]), [
+    [NAMES.pGra, 11400], [NAMES.pMini, 8250], [NAMES.pPeq, 7996]
+  ]);
+});
+
+test('Scenario 1 (30d This month): Cards 1 & 4 remain period-independent while Cards 2 & 3 expand', () => {
+  const { state } = buildScenario1();
+  const m7 = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  const m30 = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'hourly', nowMs: REF_NOW_MS });
+
+  assert.deepEqual(m30.card1, m7.card1);
+  assert.deepEqual(m30.card4, m7.card4);
+
+  assert.equal(m30.card2.status, 'green');
+  assert.equal(m30.card2.netCents, 74213);
+  assert.equal(m30.card2.deltaPct, null);
+  assert.equal(m30.card2.attributedSeconds, 188100);
+  assert.equal(Resumen.formatHours(m30.card2.attributedSeconds), '52.25');
+  assert.equal(m30.card2.avgHourlyCents, 1420);
+  assert.equal(m30.card2.salesInCents, 109934);
+  assert.equal(m30.card2.purchaseOutCents, 55080);
+
+  assert.equal(m30.card3.hairlinePct, 64);
+
+  const m30Units = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'units', nowMs: REF_NOW_MS });
+  assert.deepEqual(m30Units.card3.top3.map(r => [r.name, r.unitsSold]), [
+    [NAMES.pPeq, 16], [NAMES.pMini, 15], [NAMES.pGra, 14]
+  ]);
+
+  const m30Rev = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'revenue', nowMs: REF_NOW_MS });
+  assert.deepEqual(m30Rev.card3.top3.map(r => [r.name, r.revenueCents]), [
+    [NAMES.pGra, 53200], [NAMES.pPeq, 31984], [NAMES.pMini, 24750]
+  ]);
+});
+
+test('Scenario 2 (Post-restock cost shift): Card 4 allClear and Card 1 cascades to P3_COST_SHIFT (+20%)', () => {
+  const { state } = buildScenario2();
+  const m = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assertNoInvalidNumbers(m);
+
+  assert.equal(m.card4.allClear, true);
+  assert.equal(m.card4.makeNext.length, 0);
+  assert.equal(m.card4.buyNext.length, 0);
+  assert.equal(m.card4.showCashFooter, false);
+  assert.equal(m.card4.showPartialReassurance, false);
+
+  assert.equal(m.card1.code, 'P3_COST_SHIFT');
+  assert.equal(m.card1.tone, 'amber');
+  assert.equal(m.card1.product, NAMES.pMini);
+  assert.equal(m.card1.pct, 20);
+  assert.equal(m.card1.oldUnitCents, 663);
+  assert.equal(m.card1.newUnitCents, 798);
+
+  assert.equal(m.card2.netCents, 18391);
+  assert.equal(m.card2.purchaseOutCents, 21890);
+  assert.equal(m.card2.readyUnitsTotal, 20);
+});
+
+test('Scenario 3 (Cold start): Core.empty() produces clean empty states with zero NaN or Infinity', () => {
+  const m = Resumen.computeResumenModel(Core.empty(), Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assertNoInvalidNumbers(m);
+
+  assert.equal(m.card1.code, 'EMPTY');
+  assert.equal(m.card1.tone, 'info');
+  assert.equal(m.card1.showHomeCta, true);
+  assert.equal(m.card2.empty, true);
+  assert.equal(m.card3.empty, true);
+  assert.equal(m.card3.reason, 'none');
+  assert.equal(m.card4.empty, true);
+});
+
+test('Scenario 4 (Day-3 sparse + timeKnown:false): <7d fallback, calm incomplete time, one_more Card 3', () => {
+  const { state } = buildScenario4();
+  const m = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assertNoInvalidNumbers(m);
+
+  assert.equal(m.card1.code, 'P4_INCOMPLETE_TIME_OK');
+  assert.equal(m.card1.tone, 'green');
+
+  assert.equal(m.card4.showCashFooter, false);
+  assert.equal(m.card4.makeNext.length, 1);
+  assert.equal(m.card4.makeNext[0].name, NAMES.pPeq);
+  assert.equal(m.card4.makeNext[0].tone, 'amber');
+  assert.equal(m.card4.makeNext[0].stock, 2);
+  assert.equal(m.card4.makeNext[0].daysLeft, null);
+
+  assert.equal(m.card4.buyNext.length, 1);
+  assert.equal(m.card4.buyNext[0].name, NAMES.mFrasco);
+  assert.equal(m.card4.buyNext[0].tone, 'amber');
+  assert.equal(m.card4.buyNext[0].qty, 2);
+  assert.equal(m.card4.buyNext[0].daysLeft, null);
+
+  assert.equal(m.card2.netCents, 3810);
+  assert.equal(m.card2.salesInCents, 5997);
+  assert.equal(m.card2.attributedSeconds, 7200);
+  assert.equal(m.card2.timeState, 'incomplete');
+  assert.equal(m.card2.incompleteCount, 1);
+  assert.equal(m.card2.avgHourlyCents, null);
+
+  assert.equal(m.card3.empty, true);
+  assert.equal(m.card3.reason, 'one_more');
+});
+
+test('Edge (a): all sales blank time (seconds===0, timeKnown===true) -> timeState zero_recorded', () => {
+  const r = createRunner();
+  const p = r.run('product', { name: 'Candle A' }, 2);
+  r.run('produce', { productId: p.id, qty: 5, minutes: '', materials: [], noMaterials: true }, 1.5);
+  r.run('sell', { productId: p.id, qty: 1, payment: 15, minutes: '' }, 0.5);
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  assert.equal(m.card2.timeState, 'zero_recorded');
+  assert.equal(m.card2.incompleteCount, 0);
+  assert.equal(m.card2.avgHourlyCents, null);
+  assert.equal(m.card1.code, 'P4_INCOMPLETE_TIME_OK');
+});
+
+test('Edge (b): 1 of 3 products timeKnown:false -> Card 3 hides hairline, neutral blue bars, no busyWork', () => {
+  const r = createRunner();
+  const p1 = r.run('product', { name: 'Alpha' }, 3);
+  const p2 = r.run('product', { name: 'Beta' }, 3);
+  const p3 = r.run('product', { name: 'Gamma' }, 3);
+  r.run('produce', { productId: p1.id, qty: 5, minutes: 60, timeKnown: true, materials: [], noMaterials: true }, 2);
+  r.run('produce', { productId: p2.id, qty: 5, minutes: 300, timeKnown: true, materials: [], noMaterials: true }, 2);
+  r.run('produce', { productId: p3.id, qty: 5, minutes: 0, timeKnown: false, materials: [], noMaterials: true }, 2);
+  r.run('sell', { productId: p1.id, qty: 1, payment: 30, minutes: 0, timeKnown: true }, 1);
+  r.run('sell', { productId: p2.id, qty: 3, payment: 12, minutes: 0, timeKnown: true }, 1);
+  r.run('sell', { productId: p3.id, qty: 1, payment: 20, minutes: 0, timeKnown: true }, 1);
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assert.equal(m.card2.timeState, 'incomplete');
+  assert.equal(m.card2.avgHourlyCents, null);
+  assert.equal(m.card3.showHairline, false);
+  assert.equal(m.card3.hairlinePct, null);
+
+  const alpha = m.card3.top3.find(x => x.name === 'Alpha');
+  const beta = m.card3.top3.find(x => x.name === 'Beta');
+  const gamma = m.card3.top3.find(x => x.name === 'Gamma');
+  assert.equal(alpha.payBarTone, 'blue');
+  assert.equal(beta.payBarTone, 'blue');
+  assert.equal(gamma.hourlyCents, null);
+  assert.equal(gamma.barPct, 0);
+  assert.equal(gamma.payBarTone, 'neutral');
+  assert.ok(m.card3.top3.every(x => x.busyWork === false));
+});
+
+test('Edge (c): loss sale (netCents < 0) triggers P1_LOSS_SALE and clamps Card 3 barPct to 0%', () => {
+  const r = createRunner();
+  const pLoss = r.run('product', { name: 'Underpriced' }, 3);
+  const pOk = r.run('product', { name: 'Profitable' }, 3);
+  const mat = r.run('purchase', { name: 'Wax', qty: 10, unit: 'kg', payment: 100 }, 2.9);
+  r.run('produce', {
+    productId: pLoss.id, qty: 5, minutes: 60, timeKnown: true,
+    materials: [{ materialId: mat.materialId, qty: 5 }] // $10/unit cost
+  }, 2);
+  r.run('produce', {
+    productId: pOk.id, qty: 5, minutes: 60, timeKnown: true,
+    materials: [{ materialId: mat.materialId, qty: 1 }] // $2/unit cost
+  }, 2);
+  r.run('sell', { productId: pLoss.id, qty: 1, payment: 6, minutes: 0, timeKnown: true }, 1); // -$4 net
+  r.run('sell', { productId: pOk.id, qty: 1, payment: 20, minutes: 0, timeKnown: true }, 1); // +$18 net
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assert.equal(m.card1.code, 'P1_LOSS_SALE');
+  assert.equal(m.card1.tone, 'red');
+  assert.equal(m.card1.product, 'Underpriced');
+
+  const lossRow = m.card3.top3.find(x => x.name === 'Underpriced');
+  assert.equal(lossRow.barPct, 0);
+  assert.equal(lossRow.isNegative, true);
+  assert.equal(lossRow.payBarTone, 'red');
+});
+
+test('Edge (d): older sales exist but 0 sales in last 7 days with healthy stock -> P4_NO_SALES_7D (not EMPTY)', () => {
+  const r = createRunner();
+  const p = r.run('product', { name: 'Seasonal Candle' }, 25);
+  r.run('produce', { productId: p.id, qty: 10, minutes: 120, timeKnown: true, materials: [], noMaterials: true }, 24);
+  r.run('sell', { productId: p.id, qty: 2, payment: 40, minutes: 0, timeKnown: true }, 18);
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  assert.equal(m.card2.empty, true);
+  assert.equal(m.card4.allClear, true);
+  assert.equal(m.card1.code, 'P4_NO_SALES_7D');
+  assert.equal(m.card1.tone, 'info');
+});
+
+test('Edge (e): brand-new never-produced and never-sold product excluded from <7d Make Next alerts', () => {
+  const r = createRunner();
+  r.run('product', { name: 'Draft Idea Candle' }, 1);
+  const pActive = r.run('product', { name: 'Real Candle' }, 2);
+  r.run('produce', { productId: pActive.id, qty: 5, minutes: 60, timeKnown: true, materials: [], noMaterials: true }, 1.5);
+  r.run('sell', { productId: pActive.id, qty: 1, payment: 20, minutes: 0, timeKnown: true }, 0.5);
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  assert.equal(m.card4.makeNext.length, 0);
+  assert.equal(m.card4.allClear, true);
+  assert.equal(m.card1.code, 'P4_TOP_PRODUCT');
+  assert.equal(m.card1.product, 'Real Candle');
+});
+
+test('Edge (f): cancelled sales and cancelled batches are ignored completely', () => {
+  const r = createRunner();
+  const p = r.run('product', { name: 'Soy Candle' }, 3);
+  const b1 = r.run('produce', { productId: p.id, qty: 5, minutes: 120, timeKnown: true, materials: [], noMaterials: true }, 2);
+  const b2 = r.run('produce', { productId: p.id, qty: 3, minutes: 60, timeKnown: true, materials: [], noMaterials: true }, 1.5);
+  r.run('cancelProduction', { id: b2.id });
+  const s1 = r.run('sell', { productId: p.id, qty: 1, payment: 25, minutes: 0, timeKnown: true }, 1);
+  const s2 = r.run('sell', { productId: p.id, qty: 1, payment: 1, minutes: 0, timeKnown: true }, 0.5);
+  r.run('cancelSale', { id: s2.id });
+  assert.ok(b1.id && s1.id);
+
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  assert.equal(m.card2.salesCount, 1);
+  assert.equal(m.card2.salesInCents, 2500);
+  assert.equal(m.card2.readyUnitsTotal, 4);
+  assert.equal(m.card1.code, 'P4_TOP_PRODUCT');
+});
+
+test('Formatting & safety helpers: minus sign before $, thousands separator, HTML escaping', () => {
+  assert.equal(Resumen.formatMoney(-4500), '-$45.00');
+  assert.equal(Resumen.formatMoney(0), '$0.00');
+  assert.equal(Resumen.formatMoney(18391), '$183.91');
+  assert.equal(Resumen.formatMoney(109934), '$1,099.34');
+  assert.equal(Resumen.formatMoney(NaN), '$0.00');
+  assert.equal(Resumen.escapeHtml('<img src="x" onerror=\'y\'>&'), '&lt;img src=&quot;x&quot; onerror=&#39;y&#39;&gt;&amp;');
+});
+
+const I18n = require('../task-based/i18n.js');
+const memStore = { setItem() {}, getItem() { return null; } };
+
+test('HTML smoke (Scenario 1, EN & ES): 1->4->toggle->2->3 order, Phase 4B rules, zero leaked raw Spanish units', () => {
+  const { state } = buildScenario1();
+  const model = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+
+  // English mode
+  I18n.setLanguage('en', memStore);
+  const en = Resumen.renderResumenHTML(model, I18n, { periodDays: 7, metric: 'hourly' });
+  assert.ok(!/\{\w+\}/.test(en), 'No unresolved {placeholder} in EN HTML');
+  assert.ok(!/\b(unidades|gramos|litros|metros)\b/.test(en), 'No raw Spanish unit codes in EN output');
+  assert.ok(!en.includes('$-'), 'No $- negative formatting');
+
+  // Exact DOM order: Card 1 -> Card 4 -> Sticky Period Toggle -> Card 2 -> Card 3
+  const i1 = en.indexOf('resumen-c1');
+  const i4 = en.indexOf('resumen-c4');
+  const iBar = en.indexOf('resumen-period-bar');
+  const i2 = en.indexOf('resumen-c2');
+  const i3 = en.indexOf('resumen-c3');
+  assert.ok(i1 > -1 && i1 < i4 && i4 < iBar && iBar < i2 && i2 < i3, 'Cards must render in 1->4->toggle->2->3 order');
+
+  // Card 4 partial reassurance & localized units
+  assert.ok(en.includes('All other products and materials have sufficient stock.'));
+  assert.ok(en.includes('3 units left · ~2.5 days'));
+  assert.ok(en.includes('430 grams left · ~5.1 days'));
+
+  // Card 3 Phase 4B checks: no High/Normal/Low pills, explicit h total, Avg pill + hairline, Many hours + stock chips
+  const card3Html = en.slice(i3);
+  assert.ok(!/>(High|Normal|Low|Alto|Bajo)</.test(card3Html), 'Card 3 must omit High/Normal/Low pay-tier pills');
+  assert.ok(card3Html.includes('3 units · 3.75 h total'));
+  assert.ok(card3Html.includes('Avg: $13.14/h'));
+  assert.ok(card3Html.includes('resumen-avg-tick') && card3Html.includes('resumen-hairline'));
+  assert.ok(card3Html.includes('Many hours'));
+  assert.ok(card3Html.includes('Out of stock') && card3Html.includes('2 ready') && card3Html.includes('8 ready'));
+  assert.ok(card3Html.includes('Return/h') && card3Html.includes('Sales') && card3Html.includes('Revenue'));
+
+  // Spanish mode
+  I18n.setLanguage('es', memStore);
+  const es = Resumen.renderResumenHTML(model, I18n, { periodDays: 7, metric: 'hourly' });
+  assert.ok(!/\{\w+\}/.test(es), 'No unresolved {placeholder} in ES HTML');
+  assert.ok(es.includes('El resto de productos y materiales tienen stock suficiente.'));
+  assert.ok(es.includes('Media: $13.14/h'));
+  assert.ok(es.includes('3 uds. · 3.75 h total'));
+  assert.ok(es.includes('Muchas horas'));
+});
+
+test('HTML smoke (Scenarios 2, 3, 4 & blank zero time): P3_COST_SHIFT, cold start, calm blue CTA, zero_recorded', () => {
+  // Scenario 2: P3_COST_SHIFT unit-cost impact copy
+  const m2 = Resumen.computeResumenModel(buildScenario2().state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  I18n.setLanguage('en', memStore);
+  const h2En = Resumen.renderResumenHTML(m2, I18n);
+  assert.ok(h2En.includes('now $7.98/unit vs. $6.63'));
+  assert.ok(h2En.includes('All set. Your products and materials have sufficient stock.'));
+  I18n.setLanguage('es', memStore);
+  const h2Es = Resumen.renderResumenHTML(m2, I18n);
+  assert.ok(h2Es.includes('ahora $7.98/ud. frente a $6.63'));
+
+  // Scenario 3: Cold start home CTA
+  const m3 = Resumen.computeResumenModel(Core.empty(), Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  I18n.setLanguage('en', memStore);
+  const h3En = Resumen.renderResumenHTML(m3, I18n);
+  assert.ok(h3En.includes('data-resumen-nav="home"') && h3En.includes('Go to Home'));
+  assert.ok(h3En.includes('Get started'));
+
+  // Scenario 4: Calm blue .alerta-info + Go to Cash and history button
+  const m4 = Resumen.computeResumenModel(buildScenario4().state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  const h4En = Resumen.renderResumenHTML(m4, I18n);
+  assert.ok(h4En.includes('alerta-info resumen-info-box'));
+  assert.ok(h4En.includes('data-resumen-nav="cash"') && h4En.includes('Go to Cash and history'));
+  assert.ok(h4En.includes('Time is missing in 1 of 3 sales.'));
+  assert.ok(!/\{\w+\}/.test(h4En));
+
+  // Blank zero time (zero_recorded) shows No recorded duration (not Incomplete time)
+  const r = createRunner();
+  const p = r.run('product', { name: 'Plain Wax' }, 2);
+  r.run('produce', { productId: p.id, qty: 4, minutes: '', materials: [], noMaterials: true }, 1.5);
+  r.run('sell', { productId: p.id, qty: 1, payment: 15, minutes: '' }, 0.5);
+  const mZero = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  const hZeroEn = Resumen.renderResumenHTML(mZero, I18n);
+  assert.ok(hZeroEn.includes('No recorded duration'));
+  assert.ok(!hZeroEn.includes('data-resumen-nav="cash"'));
+});
+
+test('HTML smoke (XSS & untranslated user names + negative money): escapes HTML and preserves user names verbatim', () => {
+  const r = createRunner();
+  const xssName = 'Ventas <script>alert("x")</script>';
+  const matName = 'Resumen & <b>Wax</b>';
+  const p = r.run('product', { name: xssName }, 2);
+  const m = r.run('purchase', { name: matName, qty: 10, unit: 'kg', payment: 100 }, 1.9);
+  r.run('produce', { productId: p.id, qty: 5, minutes: 60, timeKnown: true, materials: [{ materialId: m.materialId, qty: 5 }] }, 1.5);
+  r.run('sell', { productId: p.id, qty: 1, payment: 6, minutes: 0, timeKnown: true }, 0.5); // -$4.00 net
+
+  I18n.setLanguage('en', memStore);
+  const model = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
+  const html = Resumen.renderResumenHTML(model, I18n);
+  assert.ok(!html.includes('<script>'), 'Raw <script> tag must be escaped');
+  assert.ok(html.includes('Ventas &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'User product name must stay untranslated and escaped');
+  assert.ok(html.includes('-$4.00') && !html.includes('$-'), 'Negative money must render minus before $');
+});
