@@ -35,9 +35,9 @@ test('integration: pending order is unavailable for production, covers restockin
  const xFull=model(r.state),wFull=xFull.card4.buyNext[0];
  assert.equal(wFull.qty,0);assert.equal(wFull.pendingQty,5);assert.equal(wFull.pendingCovered,true);assert.equal(wFull.tone,'info');assert.equal(wFull.estCostCents,null);assert.equal(xFull.card4.totalEstBuyCents,0);
  assert.notEqual(xFull.card1.code,'P1_BUY_NOW');assert.notEqual(xFull.card1.code,'P1_BUY_FALLBACK');
- // Even if Candle sells out now, makeNext still flags Wax as missing because pending stock is not received yet
+ // If Candle sells out, production waits for delivery; pending stock is still unavailable.
  r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0},1);
- const xEmpty=model(r.state);assert.equal(xEmpty.card4.makeNext[0].materialStatus,'missing');assert.equal(xEmpty.card4.buyNext[0].pendingCovered,true);
+ const xEmpty=model(r.state);assert.equal(xEmpty.card4.makeNext[0].materialStatus,'pending');assert.equal(xEmpty.card4.buyNext[0].pendingCovered,true);
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
  const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$27.78)')&&htmlPart.includes('Delivery pending: 1 kg'));
  const htmlFull=R.renderResumenHTML(xFull,L);assert.ok(htmlFull.includes('Delivery pending')&&htmlFull.includes('Delivery pending: 5 kg')&&!htmlFull.includes('Buy ~'));
@@ -191,4 +191,51 @@ test('presentation: History rename and cumulative Recorded cash balance placemen
  const i4=out.indexOf('resumen-c4'),iBal=out.indexOf('resumen-balance'),iToggle=out.indexOf('resumen-period-bar'),i2=out.indexOf('resumen-c2');
  assert.ok(i4<iBal&&iBal<iToggle&&iToggle<i2,'Balance card must sit between Card 4 and sticky toggle');
  assert.ok(out.includes('Recorded cash balance')&&out.includes('All-time total')&&out.includes('$55.00'));
+});
+
+function pendingProductionFixture({waxPending=10,withWicks=false,wickPending=0}={}) {
+ const r=runner(),p=r.run('product',{name:'Small candle'});
+ const wax=r.run('purchase',{name:'Wax',qty:1,unit:'kg',payment:10},11);
+ const materials=[{materialId:wax.materialId,qty:1}];
+ let wick;
+ if(withWicks){wick=r.run('purchase',{name:'Wicks',qty:10,unit:'unidades',payment:2},11);materials.push({materialId:wick.materialId,qty:10});}
+ r.run('produce',{productId:p.id,qty:10,minutes:60,materials},10);
+ r.run('sell',{productId:p.id,qty:10,payment:100,minutes:10},9);
+ const order=r.run('purchase',{materialId:wax.materialId,name:'Wax',unit:'kg',qty:waxPending,payment:100,received:false,paid:false});
+ if(wickPending)r.run('purchase',{materialId:wick.materialId,name:'Wicks',unit:'unidades',qty:wickPending,payment:2,received:false,paid:false});
+ return {r,p,wax,order};
+}
+test('pending production: covered delivery prevents duplicate purchase advice and remains unavailable until receipt',()=>{
+ const {r,p,wax,order}=pendingProductionFixture(),before=JSON.stringify(r.state),x=model(r.state);
+ assert.equal(x.card4.buyNext[0].pendingCovered,true);
+ assert.equal(x.card4.makeNext[0].materialStatus,'pending');
+ assert.equal(x.card1.code,'P1_DELIVERY_PENDING');
+ assert.equal(r.state.materials[0].qty,0);
+ assert.throws(()=>C.apply(r.state,'produce',{productId:p.id,qty:8,minutes:30,materials:[{materialId:wax.materialId,qty:0.8}]}));
+ assert.equal(JSON.stringify(r.state),before,'analytics and failed production must not alter records');
+ const L=require('../task-based/i18n.js');
+ for(const lang of ['en','es']){
+  L.setLanguage(lang,{getItem(){},setItem(){}});
+  const html=R.renderResumenHTML(x,L);
+  assert.ok(html.includes(lang==='en'?'Confirm receipt in Inventory':'Confirma la recepción en Inventario'));
+  assert.ok(!html.includes(lang==='en'?'Buy Wax first':'Compra Wax primero'));
+ }
+ r.run('receivePurchase',{id:order.id,date:'2026-12-02'});
+ const received=model(r.state);assert.equal(received.card4.makeNext[0].materialStatus,'ready');assert.equal(received.card1.code,'P1_MAKE_NOW');
+});
+test('pending production: partial delivery still identifies uncovered material',()=>{
+ const {r}=pendingProductionFixture({waxPending:0.5}),x=model(r.state),missing=x.card4.makeNext[0].missingMaterials[0];
+ assert.equal(x.card4.makeNext[0].materialStatus,'missing');assert.equal(missing.uncoveredDeficit,0.3);
+ assert.equal(x.card1.code,'P1_BUY_FIRST_TO_MAKE');assert.equal(x.card1.material,'Wax');
+});
+test('pending production: a covered first material must not mask a second uncovered material',()=>{
+ const {r}=pendingProductionFixture({withWicks:true}),x=model(r.state);
+ assert.equal(x.card4.makeNext[0].missingMaterials[0].uncoveredDeficit,0);
+ assert.equal(x.card4.makeNext[0].materialStatus,'missing');assert.equal(x.card1.code,'P1_BUY_FIRST_TO_MAKE');assert.equal(x.card1.material,'Wicks');
+});
+test('pending production: all materials must be covered, and cancelled orders do not count',()=>{
+ const {r,order}=pendingProductionFixture({withWicks:true,wickPending:10});
+ assert.equal(model(r.state).card1.code,'P1_DELIVERY_PENDING');
+ r.run('cancelPurchase',{id:order.id});const x=model(r.state);
+ assert.equal(x.card4.makeNext[0].materialStatus,'missing');assert.equal(x.card1.material,'Wax');
 });
