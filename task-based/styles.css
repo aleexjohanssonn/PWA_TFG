@@ -452,3 +452,18 @@ dialog.modal-caja > form:not(.form-flow) > .btn + .btn { margin-top:var(--space-
 /* Inventory action rows own their spacing; standalone button margins must not stretch a neighbour. */
 #view-inventory .item-acciones { align-items:center; }
 #view-inventory .item-acciones > button { margin-top:0;min-height:44px; }
+
+/* Home spacing and two-column chooser: arrows never take the text column. */
+.choice-card > span:first-child, #sale-options .task-card > span:first-child { flex:1;min-width:0; }
+.choice-card > span:last-child, #sale-options .task-card > span:last-child { flex:0 0 auto;font-size:1.75rem;line-height:1;margin-left:auto; }
+#view-home .home-title { font-size:1.45rem;margin:0 0 16px; }
+#view-home .intro { margin-bottom:16px;line-height:1.4; }
+#view-home .task-list { gap:12px;margin-bottom:20px; }
+#view-home .task-card { padding:16px;gap:14px;min-height:80px; }
+#view-home .task-card small { margin-top:5px;line-height:1.4; }
+#view-home .summary-card { padding:14px; }
+#view-home .summary-card strong { margin:6px 0; }
+#offline-status { margin-top:24px;padding:10px 12px;border-radius:8px; }
+
+/* Separate monthly reminders from the first recording action. */
+#home-due:not(:empty) { margin-bottom:var(--space-module); }

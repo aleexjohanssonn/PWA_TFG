@@ -3,22 +3,22 @@ const assert=require('node:assert/strict');
 const C=require('../task-based/core.js');
 function model() {let state=C.empty();return {get state(){return state;},run(command,input){const r=C.apply(state,command,input);state=r.state;return r.result;}};}
 function setup(){const m=model(),p=m.run('product',{name:'Candle'}),buy=m.run('purchase',{name:'Wax',qty:3,unit:'kg',payment:300});return {m,p,materialId:buy.materialId};}
-test('mixed complete and unknown production time hides aggregate instead of inflating hourly amount',()=>{
+test('partial average excludes unknown production earnings and time',()=>{
  const {m,p}=setup();m.run('produce',{productId:p.id,qty:1,minutes:60,timeKnown:true,materials:[],noMaterials:true});
  const sale=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:0,timeKnown:true});
  assert.equal(C.saleTotals(sale,m.state).hourlyCents,10000);
  m.run('produce',{productId:p.id,qty:1,minutes:'',timeKnown:false,materials:[],noMaterials:true});
  const second=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:0,timeKnown:true});
- assert.equal(C.saleTotals(second,m.state).hourlyCents,null);assert.equal(C.hourlySummary(m.state).hourlyCents,null);assert.equal(C.hourlySummary(m.state).incomplete,1);
+ assert.equal(C.saleTotals(second,m.state).hourlyCents,null);assert.equal(C.hourlySummary(m.state).hourlyCents,10000);assert.equal(C.hourlySummary(m.state).incomplete,1);
 });
-test('unknown selling time suppresses hourly even with known production time',()=>{
+test('legacy unknown selling time does not affect production hourly',()=>{
  const {m,p}=setup();m.run('produce',{productId:p.id,qty:1,minutes:60,timeKnown:true,materials:[],noMaterials:true});
- const sale=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:'',timeKnown:false});assert.equal(C.saleTotals(sale,m.state).timeComplete,false);
+ const sale=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:'',timeKnown:false});assert.equal(C.saleTotals(sale,m.state).timeComplete,true);
  m.run('editSale',{id:sale.id,productId:p.id,qty:1,payment:100,minutes:0,timeKnown:true});assert.equal(C.hourlySummary(m.state).hourlyCents,10000);
 });
 test('explicit zero production is complete; zero denominator still has no hourly value',()=>{
  const {m,p}=setup();m.run('produce',{productId:p.id,qty:2,minutes:0,timeKnown:true,materials:[],noMaterials:true});
- const a=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:60,timeKnown:true});assert.equal(C.saleTotals(a,m.state).hourlyCents,10000);
+ const a=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:60,timeKnown:true});assert.equal(C.saleTotals(a,m.state).hourlyCents,null);
  const b=m.run('sell',{productId:p.id,qty:1,payment:100,minutes:0,timeKnown:true});assert.equal(C.saleTotals(b,m.state).timeComplete,true);assert.equal(C.saleTotals(b,m.state).hourlyCents,null);
 });
 test('correcting production time updates all related sales and preserves cash, quantities and costs',()=>{

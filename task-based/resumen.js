@@ -12,7 +12,9 @@
     attention: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.8M8 11.2v.4"/>'),
     ok: svg('<circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2L7.1 10.1L11 6"/>'),
     info: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.4"/>'),
-    clock: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>')
+    clock: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>'),
+    chevDown: svg('<path d="M4 6l4 4 4-4"/>'),
+    chevUp: svg('<path d="M4 10l4-4 4 4"/>')
   };
   const ESC = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
   const escapeHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ESC[c]);
@@ -21,10 +23,36 @@
   const formatQty = q => !Number.isFinite(q) ? '0' : String(Math.round(q * 100) / 100);
   const formatMoney = c => !Number.isFinite(c) ? '$0.00' : (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
   const median = vals => { if (!vals.length) return 0; const s = vals.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+  const hsl = (h, s, l) => `hsl(${h},${s}%,${l}%)`;
+  function roundBuyQty(need, unit) {
+    if (!Number.isFinite(need) || need <= 0) return 0;
+    const stepUp = s => r6(Math.ceil(r6(need / s)) * s);
+    if (unit === 'unidades') return need <= 25 ? Math.ceil(need) : need <= 100 ? stepUp(5) : stepUp(10);
+    if (unit === 'gramos') return need < 1 ? Math.max(0.1, stepUp(0.1)) : need < 10 ? Math.ceil(need) : need < 50 ? stepUp(5) : need < 100 ? stepUp(25) : need < 500 ? stepUp(50) : stepUp(100);
+    return need < 0.1 ? Math.max(0.01, stepUp(0.01)) : need < 1 ? stepUp(0.1) : need < 5 ? stepUp(0.5) : need < 25 ? Math.ceil(need) : stepUp(5);
+  }
+  function hourlyBarColor(hourlyCents, avg) {
+    if (hourlyCents === null) return null;
+    if (hourlyCents <= 0) return hsl(0, 68, 50);
+    if (!avg || avg <= 0) return hsl(92, 34, 52);
+    const ratio = hourlyCents / avg;
+    const stops = [[0.45, 0, 68, 50], [0.85, 45, 72, 47], [1.0, 92, 34, 52], [1.5, 148, 70, 34]];
+    if (ratio <= stops[0][0]) return hsl(stops[0][1], stops[0][2], stops[0][3]);
+    for (let i = 1; i < stops.length; i++) {
+      if (ratio <= stops[i][0]) {
+        const [r0, h0, s0, l0] = stops[i - 1], [r1, h1, s1, l1] = stops[i];
+        const t = (ratio - r0) / (r1 - r0);
+        return hsl(lerp(h0, h1, t), lerp(s0, s1, t), lerp(l0, l1, t));
+      }
+    }
+    return hsl(148, 70, 34);
+  }
 
   function computeResumenModel(state, Core, opts) {
     const o = opts || {}, periodDays = o.periodDays === 'all' ? 'all' : o.periodDays === 30 ? 30 : 7;
     const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
+    const expanded = o.expanded === true;
     const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
     const toLocalDay = typeof Core.localDate === 'function'
       ? d => Core.localDate(d)
@@ -85,44 +113,46 @@
       }
       const expenseOutCents=purchaseOutCents+otherExpensesCents;
       if (!curSales.length) return {empty:true, windowDays:days, readyUnitsTotal, salesCount:0, salesInCents:0, cashChangeCents:expenseOutCents ? -expenseOutCents : 0, purchaseOutCents, otherExpensesCents, expenseOutCents, salesBarPct:0, purchaseBarPct:0, expenseBarPct:expenseOutCents?100:0, curSales};
-      let netCents = 0, salesInCents = 0, attributedSeconds = 0, incompleteCount = 0, hasLossSale = false, lossProductName = null;
+      let hourlyNetCents=0, hourlyRevenueCents=0, hourlyCostCents=0, netCents = 0, salesInCents = 0, attributedSeconds = 0, incompleteCount = 0, hasLossSale = false, lossProductName = null;
       for (const s of curSales) {
         const t = Core.saleTotals(s, state);
-        netCents += t.netCents; salesInCents += s.paymentCents; attributedSeconds += t.seconds;
+        netCents += t.netCents; salesInCents += s.paymentCents; attributedSeconds += t.hourlySeconds; hourlyNetCents+=t.hourlyNetCents; hourlyRevenueCents+=t.hourlyRevenueCents; hourlyCostCents+=t.hourlyCostCents;
         if (!t.timeComplete) incompleteCount++;
         if (t.netCents <= 0 && !hasLossSale) { hasLossSale = true; lossProductName = s.productName; }
       }
-      const timeState = incompleteCount ? 'incomplete' : attributedSeconds ? 'complete' : 'zero_recorded';
-      const avgHourlyCents = timeState === 'complete' ? Math.round((netCents * 3600) / attributedSeconds) : null;
+      const timeState = attributedSeconds ? (incompleteCount?'partial':'complete') : incompleteCount?'incomplete':'zero_recorded';
+      const avgHourlyCents = attributedSeconds>0 ? Math.round((hourlyNetCents * 3600) / attributedSeconds) : null;
       const priorNetCents = priorSales.length ? priorSales.reduce((a, s) => a + Core.saleTotals(s, state).netCents, 0) : null;
       const deltaPct = priorNetCents !== null && priorNetCents > 0 ? Math.round(((netCents - priorNetCents) / priorNetCents) * 100) : null;
       const status = netCents <= 0 ? 'red' : deltaPct !== null && deltaPct < -25 ? 'amber' : 'green';
       const maxFlow = Math.max(salesInCents, expenseOutCents, 1);
-      return {empty:false, windowDays:days, status, netCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, cashChangeCents:salesInCents-expenseOutCents, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
+      return {empty:false, windowDays:days, status, netCents, hourlyNetCents, hourlyRevenueCents, hourlyCostCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, cashChangeCents:salesInCents-expenseOutCents, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
     }
 
-    function ranking(curSales, avg, mtr) {
+    function ranking(curSales, avg, mtr, isExpanded) {
       const acc = new Map();
       for (const s of curSales) for (const l of Core.saleLineTotals(s, state)) {
+        if(mtr==='hourly' && !l.manufacturedCount)continue;
         let r = acc.get(l.productId);
-        if (!r) acc.set(l.productId, r = {productId:l.productId, name:l.productName, unitsSold:0, revenueCents:0, netCents:0, seconds:0, incomplete:false});
-        r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.netCents += l.netCents; r.seconds += l.seconds;
+        if (!r) acc.set(l.productId, r = {productId:l.productId, name:l.productName, unitsSold:0, revenueCents:0, netCents:0, hourlyNetCents:0, hourlyQty:0, seconds:0, incomplete:false});
+        r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.netCents += l.netCents; r.seconds += l.hourlySeconds; r.hourlyNetCents+=l.hourlyNetCents; r.hourlyQty+=l.hourlyQty;
         if (!l.timeComplete) r.incomplete = true;
       }
-      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, top3:[], allRows});
+      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, expanded:false, hiddenCount:0, topRows:[], bottomRows:[], visibleRows:[], top3:[], allRows});
       if (!acc.size) return emptyRank('none', []);
       const rows = [...acc.values()].map(r => {
-        const finishedStock = Core.stock(state, r.productId), timeState = r.incomplete ? 'incomplete' : r.seconds ? 'complete' : 'zero_recorded';
-        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'blue', busyWork:false, barPct:0, isNegative:false};
+        const finishedStock = Core.stock(state, r.productId), timeState = r.seconds ? (r.incomplete?'partial':'complete') : r.incomplete?'incomplete':'zero_recorded';
+        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:r.seconds>0 ? Math.round((r.hourlyNetCents * 3600) / r.seconds) : null, payBarTone:'avg', payBarColor:null, busyWork:false, rank:0, barPct:0, isNegative:false};
       });
-      if (rows.length === 1) return emptyRank('one_more', rows);
+      if (rows.length === 1 && !(mtr === 'hourly' && rows[0].hourlyCents === null)) return emptyRank('one_more', rows);
       const medSec = median(rows.map(r => r.seconds)), hasAvg = avg !== null && avg > 0;
       const lo = hasAvg ? Math.round(0.75 * avg) : 0, hi = hasAvg ? Math.round(1.10 * avg) : 0;
       for (const r of rows) {
-        if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'blue';
+        r.payBarColor = hourlyBarColor(r.hourlyCents, hasAvg ? avg : null);
+        if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.hourlyNetCents <= 0 ? 'red' : 'avg';
         else if (r.hourlyCents === null) r.payBarTone = 'neutral';
-        else if (r.netCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
-        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'blue';
+        else if (r.hourlyNetCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
+        else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'avg';
       }
       rows.sort((a, b) => {
         if (mtr === 'hourly') {
@@ -132,15 +162,23 @@
         else if (mtr === 'revenue' && b.revenueCents !== a.revenueCents) return b.revenueCents - a.revenueCents;
         return a.name.localeCompare(b.name);
       });
-      const top3 = rows.slice(0, 3), showHairline = mtr === 'hourly' && hasAvg;
-      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...top3.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...top3.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
+      let rank = 0;
+      rows.forEach(r => { r.rank = mtr === 'hourly' && r.hourlyCents === null ? null : ++rank; });
+      const showHairline = mtr === 'hourly' && hasAvg;
+      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...rows.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...rows.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
       const hairlinePct = showHairline ? Math.min(100, Math.round((avg / maxVal) * 100)) : null;
-      for (const r of top3) {
+      for (const r of rows) {
         const val = mtr === 'hourly' ? r.hourlyCents : mtr === 'units' ? r.unitsSold : r.revenueCents;
         r.barPct = val === null ? 0 : Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
-        r.isNegative = mtr === 'hourly' && r.hourlyCents !== null && r.netCents <= 0;
+        r.isNegative = mtr === 'hourly' && r.hourlyCents !== null && r.hourlyNetCents <= 0;
       }
-      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, top3, allRows:rows};
+      const top3 = rows.slice(0, 3), rankedRows = mtr === 'hourly' ? rows.filter(r => r.hourlyCents !== null) : rows;
+      const unrankedRows = mtr === 'hourly' ? rows.filter(r => r.hourlyCents === null) : [];
+      const split = rankedRows.length > 4, collapsible = split || unrankedRows.length > 0, exp = collapsible && !!isExpanded;
+      const topRows = exp ? rows : split ? rankedRows.slice(0, 2) : rankedRows;
+      const bottomRows = !exp && split ? rankedRows.slice(-2) : [];
+      const visibleRows = exp ? rows : [...topRows, ...bottomRows], hiddenCount = rows.length - visibleRows.length;
+      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, expanded:exp, collapsible, hiddenCount, topRows, bottomRows, visibleRows, top3, allRows:rows};
     }
 
     function actions() {
@@ -200,8 +238,8 @@
             pendingCovered = true; tone = 'info'; buyQty = null; estCostCents = null;
           } else {
             const uncoveredNeed = Math.max(0, r6(rawNeed - pendingQty));
-            buyQty = Math.round(uncoveredNeed * 10) / 10;
-            estCostCents = uc !== null && uncoveredNeed > 0 ? Math.round(uncoveredNeed * uc) : null;
+            buyQty = roundBuyQty(uncoveredNeed, m.unit);
+            estCostCents = uc !== null && buyQty > 0 ? Math.round(buyQty * uc) : null;
           }
         }
         buyNext.push({materialId:m.id, name:m.name, unit:m.unit, qty:m.qty, pendingQty, pendingCovered, awaitingDelivery, daysLeft, buyQty, estCostCents, tone});
@@ -255,24 +293,26 @@
       }
       if (w2.empty) return c1('P4_NO_SALES_7D', 'info');
       if (w2.deltaPct !== null && w2.deltaPct < -25) return c1('P4_PERIOD_DROP', 'amber', {pct:Math.abs(w2.deltaPct)});
-      if (w2.timeState !== 'complete') return c1('P4_INCOMPLETE_TIME_OK', 'green');
+      if(w2.curSales.every(s=>Core.saleTotals(s,state).manufacturedCount===0))return c1('P4_RESALE_OK','green');
+      if (w2.timeState === 'zero_recorded') return c1('P4_ZERO_TIME_OK', 'green');
+      if (w2.avgHourlyCents === null) return c1('P4_INCOMPLETE_TIME_OK', 'green');
       const top = (!w3.empty && w3.top3[0] && w3.top3[0].hourlyCents !== null) ? w3.top3[0] : w3.allRows.find(r => r.hourlyCents !== null);
       return top ? c1(resaleOnly(top.productId) ? 'P4_TOP_RESALE' : 'P4_TOP_PRODUCT', 'green', {product:top.name, rateCents:top.hourlyCents, qty:top.finishedStock}) : c1('P4_INCOMPLETE_TIME_OK', 'green');
     }
 
     const w2 = earnings(7), a2 = periodDays === 7 ? w2 : earnings(periodDays);
-    const w3 = ranking(w2.curSales, w2.empty ? null : w2.avgHourlyCents, 'hourly');
-    const a3 = periodDays === 7 && metric === 'hourly' ? w3 : ranking(a2.curSales, a2.empty ? null : a2.avgHourlyCents, metric);
+    const w3 = ranking(w2.curSales, w2.empty ? null : w2.avgHourlyCents, 'hourly', false);
+    const a3 = periodDays === 7 && metric === 'hourly' && !expanded ? w3 : ranking(a2.curSales, a2.empty ? null : a2.avgHourlyCents, metric, expanded);
     const card4 = actions(), card1 = coach(w2, w3, card4);
     const {curSales: _s, ...card2} = a2;
     const includesResale = batches.some(e => e.row.source === 'resale');
-    return {periodDays, metric, incomingCents, outgoingCents, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
+    return {periodDays, metric, expanded:a3.expanded, incomingCents, outgoingCents, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
   }
 
   const BADGE = {red:['badge-agotado',ICONS.urgent], amber:['badge-alerta',ICONS.attention], green:['badge-ok',ICONS.ok], info:['resumen-badge-info',ICONS.info], clock:['badge-agotado',ICONS.clock]};
   const CARD1_COPY = {
     P1_BUY_RESALE: ['Quedan pocas unidades de {product} ({qty} listos).', 'Próximo paso: Revisa una compra de {product} para revender.'],
-    P4_TOP_RESALE: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
+    P4_TOP_RESALE: ['{product} tiene el mejor rendimiento por hora de fabricación ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y reponer {product} esta semana.'],
     EMPTY: ['Aún no hay ventas registradas para analizar tu negocio.', 'Próximo paso: Registra tu primera compra, fabricación o venta.'],
     P1_LOSS_SALE: ['Al menos una venta de los últimos 7 días no cubrió el coste de productos.', 'Próximo paso: Revisa el precio de venta de {product} antes de vender más.'],
     P1_DELIVERY_PENDING: ['La fabricación de {product} está pendiente de una entrega de materiales.', 'Próximo paso: Confirma la recepción en Inventario cuando lleguen los materiales.'],
@@ -285,12 +325,15 @@
     P2_NEGATIVE_CASH_TIED_UP: ['Tu saldo registrado es negativo ({cash}). También tienes {tiedUp} en productos listos para vender.', 'Próximo paso: Vende stock disponible antes de gastar ~{cost} en materiales.'],
     P3_COST_SHIFT: ['El coste de materiales de {product} subió un {pct}% (ahora {newCost}/ud. frente a {oldCost}).', 'Próximo paso: Revisa si el precio de {product} sigue dejando buen rendimiento por hora.'],
     P3_BUSY_WORK: ['{product} ocupa muchas horas pero deja solo {rate}/h (tu media: {avgRate}/h).', 'Próximo paso: Sube el precio de {product} o dedica más tiempo a {topProduct}.'],
-    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa Últimos 30 días abajo o registra una nueva venta.'],
+    P4_NO_SALES_7D: ['Sin ventas en los últimos 7 días.', 'Próximo paso: Revisa 30 días o Todo abajo, o registra una nueva venta.'],
     P4_PERIOD_DROP: ['Tu resultado tras costes de productos bajó un {pct}% frente al periodo anterior.', 'Próximo paso: Revisa si faltó stock de tus productos más vendidos.'],
-    P4_TOP_PRODUCT: ['{product} tiene el mejor rendimiento de ventas por hora ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
-    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Historial para ver tu rendimiento de ventas por hora.']
+    P4_TOP_PRODUCT: ['{product} tiene el mejor rendimiento por hora de fabricación ({rate}/h) y tienes {qty} listos.', 'Próximo paso: Prioriza vender y fabricar {product} esta semana.'],
+    P4_RESALE_OK: ['Tus ventas recientes son positivas.', 'La reventa no se incluye en el rendimiento por hora de fabricación.'],
+    P4_ZERO_TIME_OK: ['Tus ventas recientes son positivas, sin tiempo registrado.', 'Próximo paso: Registra el tiempo si quieres comparar tu rendimiento por hora.'],
+    P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo de fabricación en Historial para comparar el rendimiento por hora.']
   };
-  const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
+  const C3_SUB_SPLIT = {hourly:'2 mejores y 2 menores según rendimiento por hora de fabricación', units:'2 mejores y 2 menores según unidades vendidas', revenue:'2 mejores y 2 menores según ingresos totales'};
+  const C3_SUB_ALL = {hourly:'Todos los productos según rendimiento por hora de fabricación', units:'Todos los productos según unidades vendidas', revenue:'Todos los productos según ingresos totales'};
 
   function renderResumenHTML(model, I18n, opts) {
     const o = opts || {}, requestedPeriod = o.periodDays ?? model.periodDays, period = requestedPeriod === 'all' ? 'all' : requestedPeriod === 30 ? 30 : 7;
@@ -322,11 +365,13 @@
     else {
       const makeHtml = c4.makeNext.length ? `<ul class="resumen-list">${c4.makeNext.map(x => {
         const st = x.stock <= 0 ? tx('0 listos · Sin stock') : x.daysLeft !== null ? tx('{qty} listos · ~{days} días', {qty:x.stock, days:formatDays(x.daysLeft)}) : tx('{qty} listos · Stock bajo', {qty:x.stock});
+        const uncovered = x.missingMaterials.filter(m => m.uncoveredDeficit > 0);
+        const missList = uncovered.length ? uncovered : x.missingMaterials;
         const matBdg = x.materialStatus === 'resale' ? bdg('info', tx('Producto comprado para revender')) : x.materialStatus === 'ready' ? bdg('green', tx('Materiales listos'))
           : x.materialStatus === 'pending' ? bdg('info', tx('Entrega pendiente'))
           : x.materialStatus === 'no_recipe' ? bdg('info', tx('Sin receta guardada'))
-          : x.missingMaterials.length === 1 ? bdg('red', tx('Falta: {material}', {material:x.missingMaterials[0].name}))
-          : bdg('red', tx('Falta: {material} (+{more})', {material:x.missingMaterials[0].name, more:x.missingMaterials.length - 1}));
+          : missList.length === 1 ? bdg('red', tx('Falta: {material}', {material:missList[0].name}))
+          : bdg('red', tx('Falta: {material} (+{more})', {material:missList[0].name, more:missList.length - 1}));
         return `<li class="resumen-row resumen-row-${x.tone}"><div class="resumen-row-top"><span class="item-nombre">${escapeHtml(x.name)}</span>${bdg(x.tone, tx(x.tone === 'red' ? 'Urgente' : 'Pronto'))}</div><div class="item-sub">${st}</div>${x.batchQty !== null ? `<div class="resumen-suggest">${tx(x.materialStatus === 'resale' ? 'Reposición sugerida: {qty} uds.' : 'Lote sugerido: {qty} uds.', {qty:x.batchQty})}</div>` : ''}<div class="resumen-chips">${matBdg}</div></li>`;
       }).join('')}</ul>` : `<p class="item-sub">${tx('Todos tus productos tienen stock suficiente.')}</p>`;
 
@@ -359,35 +404,54 @@
     const barRow = (key, amt, cls, pct) => `<div class="resumen-flow"><div class="resumen-flow-top"><span>${tx(key)}</span><strong>${formatMoney(amt)}</strong></div><div class="resumen-track"><span class="resumen-fill ${cls}" style="width:${pct}%"></span></div></div>`;
     body2 += `<section class="resumen-payments" aria-label="${tx('Cobros y pagos registrados')}"><div class="resumen-flows">${barRow('Ventas',c2.salesInCents,'resumen-bar-green',c2.salesBarPct)}${barRow('Gastos',c2.expenseOutCents,'resumen-bar-red',c2.expenseBarPct)}</div></section>`;
     if (!c2.empty) {
-      const payVal = c2.timeState === 'complete' ? `<strong>${formatMoney(c2.avgHourlyCents)}/h</strong>`
+      const payVal = c2.avgHourlyCents !== null ? `<strong>${formatMoney(c2.avgHourlyCents)}/h</strong>`
         : c2.timeState === 'incomplete' ? bdg('info', tx('Tiempo incompleto')) : `<span class="resumen-muted">${tx('Sin duración registrada')}</span>`;
-      body2 += `<div class="resumen-sales-time"><div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo asignado a estas ventas')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div><button type="button" class="resumen-kpi-box resumen-hourly-help" data-resumen-help aria-haspopup="dialog" aria-controls="hourly-help-dialog"><span>${tx('Rendimiento de las ventas por hora')} <span class="help-mark" aria-hidden="true">?</span></span>${payVal}</button></div><p class="resumen-footnote">${tx('El rendimiento por hora usa el resultado tras costes de productos, no el saldo de caja.')}</p></div>`;
-      if (c2.timeState === 'incomplete') body2 += `<div class="alerta-info resumen-info-box"><p>${ICONS.info}<span>${tx('Falta tiempo en {count} de {total} ventas. El rendimiento por hora se oculta hasta completarlo.', {count:c2.incompleteCount, total:c2.salesCount})}</span></p><button type="button" class="btn-editar resumen-cash-btn" data-resumen-nav="cash">${tx('Ir a Historial')}</button></div>`;
+      body2 += `<div class="resumen-sales-time"><div class="resumen-kpis"><div class="resumen-kpi-box"><span>${tx('Tiempo de fabricación asignado')}</span><strong>${formatHours(c2.attributedSeconds)} h</strong></div><button type="button" class="resumen-kpi-box resumen-hourly-help" data-resumen-help aria-haspopup="dialog" aria-controls="hourly-help-dialog"><span>${tx('Rendimiento por hora de fabricación')} <span class="help-mark" aria-hidden="true">?</span></span>${payVal}</button></div><p class="resumen-footnote">${tx('Solo incluye fabricación con tiempo registrado mayor que cero.')}</p></div>`;
     } else body2 += `<p class="resumen-footnote">${tx('Sin ventas en este periodo. Registra una venta para ver tus ganancias.')}</p>`;
     const html2 = card('resumen-c2', 'Caja y ventas', '', body2);
 
-    // Card 3: Product comparison (no High/Normal/Low pay pills)
+    // Card 3: Product comparison (Top 2 + Bottom 2 with expandable middle gap when > 4 products)
     const c3 = model.card3;
-    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(C3_SUB[metric] || C3_SUB.hourly)}</p>`;
+    const allRows3 = c3.allRows || c3.top3 || [];
+    const rankedRows3 = metric === 'hourly' ? allRows3.filter(r => r.hourlyCents !== null) : allRows3;
+    const unrankedRows3 = metric === 'hourly' ? allRows3.filter(r => r.hourlyCents === null) : [];
+    const split3 = rankedRows3.length > 4;
+    const collapsible3 = !c3.empty && (split3 || unrankedRows3.length > 0);
+    const expanded3 = collapsible3 && (o.expanded !== undefined ? !!o.expanded : !!c3.expanded);
+    const hiddenCount3 = collapsible3 && !expanded3 ? allRows3.length - (split3 ? 4 : rankedRows3.length) : 0;
+    const subMap3 = split3 && !expanded3 ? C3_SUB_SPLIT : !expanded3 && unrankedRows3.length ? {hourly:'Productos con rendimiento por hora calculable'} : C3_SUB_ALL;
+    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(subMap3[metric] || subMap3.hourly)}</p>`;
     let body3 = '';
     if (c3.empty) {
       body3 = `<p class="item-sub">${tx(c3.reason === 'one_more' ? 'Vende 1 producto distinto más en este periodo para compararlos.' : 'Vende al menos 2 productos distintos para ver cuál rinde mejor.')}</p>`;
     } else {
-      const clampPct = c3.hairlinePct !== null ? Math.max(14, Math.min(86, c3.hairlinePct)) : 50;
+      const clampPct = c3.hairlinePct !== null ? Math.max(16, Math.min(84, c3.hairlinePct)) : 50;
       const line = c3.showHairline ? `<span class="resumen-hairline" style="left:${c3.hairlinePct}%" aria-hidden="true"></span>` : '';
-      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span></div>` : '';
-      body3 = `${avgPill}<ol class="resumen-list resumen-p-list">${c3.top3.map((r, i) => {
-        const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Sin duración registrada'))
+      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span><span class="resumen-avg-stem" style="left:${c3.hairlinePct}%" aria-hidden="true"></span></div>` : '';
+      const renderRow3 = (r, i) => {
+        const rank = metric === 'hourly' && r.hourlyCents === null ? null : r.rank || (i + 1);
+        const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Tiempo registrado: 0 min'))
           : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);
-        const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:r.unitsSold, hours:formatHours(r.seconds)});
+        const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:metric==='hourly'&&r.hourlyCents!==null?r.hourlyQty:r.unitsSold, hours:formatHours(r.seconds)});
         const stTag = r.finishedStock <= 0 ? bdg('red', tx('Sin stock')) : bdg(r.stockTone, tx('{qty} listos', {qty:r.finishedStock}));
-        return `<li class="resumen-p-row"><div class="resumen-p-top"><span class="item-nombre">#${i + 1} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="width:${r.barPct}%"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
-      }).join('')}</ol>`;
+        const barStyle = `width:${r.barPct}%${metric === 'hourly' && r.payBarColor ? `;background:${r.payBarColor}` : ''}`;
+        return `<li class="resumen-p-row" ${rank === null ? 'data-unranked="true"' : `data-rank="${rank}"`} tabindex="-1"><div class="resumen-p-top"><span class="item-nombre">${rank === null ? '' : '#'+rank+' '}${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${rank === null ? '' : line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
+      };
+      let listHtml3 = '';
+      if (collapsible3 && !expanded3) {
+        const gapLbl = allRows3.length === 1 ? tx('Ver 1 producto') : tx('Ver los {count} productos', {count:allRows3.length});
+        const gapBtn = `<li class="resumen-p-gap"><button type="button" class="resumen-expand-btn" data-resumen-expand aria-expanded="false" aria-controls="resumen-p-list"><span class="resumen-expand-pill"><span>${gapLbl}</span>${ICONS.chevDown}</span></button></li>`;
+        listHtml3 = (split3 ? rankedRows3.slice(0, 2) : rankedRows3).map(renderRow3).join('') + gapBtn + (split3 ? rankedRows3.slice(-2) : []).map(renderRow3).join('');
+      } else {
+        const collapseBtn = collapsible3 ? `<li class="resumen-p-gap"><button type="button" class="resumen-expand-btn" data-resumen-expand aria-expanded="true" aria-controls="resumen-p-list"><span class="resumen-expand-pill"><span>${tx('Ver menos')}</span>${ICONS.chevUp}</span></button></li>` : '';
+        listHtml3 = allRows3.map(renderRow3).join('') + collapseBtn;
+      }
+      body3 = `${avgPill}<ol id="resumen-p-list" class="resumen-list resumen-p-list">${listHtml3}</ol>`;
     }
     const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
 
     return `<p class="resumen-sub">${tx('Estado del negocio y próximos pasos')}</p>${html1}${html4}${periodBar}${html2}${html3}`;
   }
 
-  return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, escapeHtml, ICONS};
+  return {computeResumenModel, renderResumenHTML, formatMoney, formatHours, formatDays, formatQty, roundBuyQty, hourlyBarColor, escapeHtml, ICONS};
 });

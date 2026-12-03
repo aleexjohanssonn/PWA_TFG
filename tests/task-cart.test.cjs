@@ -10,8 +10,8 @@ function input(x,extra={}){return {items:[{productId:x.a.id,qty:3,unitPrice:50},
 test('one basket records two products, exact discount shares and shared time only once',()=>{
  const x=setup(),sale=x.m.run('sellCart',input(x));assert.equal(x.m.state.sales.length,1);assert.equal(sale.qty,5);assert.equal(sale.paymentCents,20000);assert.equal(sale.discountCents,1000);assert.equal(sale.subtotalCents,21000);
  assert.deepEqual(sale.items.map(i=>i.paymentCents),[14286,5714]);assert.deepEqual(sale.items.map(i=>i.sellingSeconds),[300,120]);assert.equal(C.stock(x.m.state,x.a.id),7);assert.equal(C.stock(x.m.state,x.b.id),8);
- assert.equal(C.totals(x.m.state).incomingCents,20000);assert.equal(C.saleTotals(sale,x.m.state).costCents,2500);assert.equal(C.saleTotals(sale,x.m.state).seconds,2820);assert.equal(C.hourlySummary(x.m.state).count,1);
- const lines=C.saleLineTotals(sale,x.m.state);assert.equal(lines.reduce((s,l)=>s+l.netCents,0),17500);assert.equal(lines.reduce((s,l)=>s+l.seconds,0),2820);
+ assert.equal(C.totals(x.m.state).incomingCents,20000);assert.equal(C.saleTotals(sale,x.m.state).costCents,2500);assert.equal(C.saleTotals(sale,x.m.state).seconds,2400);assert.equal(C.hourlySummary(x.m.state).count,1);
+ const lines=C.saleLineTotals(sale,x.m.state);assert.equal(lines.reduce((s,l)=>s+l.netCents,0),17500);assert.equal(lines.reduce((s,l)=>s+l.seconds,0),2400);
 });
 test('failure in second product leaves all quantities, costs, time, cash and IDs unchanged',()=>{
  const x=setup(),before=JSON.stringify(x.m.state),bad=input(x);bad.items[1].qty=11;assert.throws(()=>x.m.run('sellCart',bad));assert.equal(JSON.stringify(x.m.state),before);
@@ -52,8 +52,8 @@ test('production edits update basket costs and time without changing shared paym
  const x=setup(),sale=x.m.run('sellCart',input(x)),payments=sale.items.map(i=>i.paymentCents);
  x.m.run('editProduction',{id:x.batchA.id,productId:x.a.id,qty:10,minutes:120,timeKnown:true,materials:[{materialId:x.materialId,qty:6}]});const after=x.m.state.sales[0];assert.deepEqual(after.items.map(i=>i.paymentCents),payments);assert.equal(after.paymentCents,20000);assert.equal(C.saleTotals(after,x.m.state).costCents,2800);assert.equal(C.saleTotals(after,x.m.state).productionSeconds,2760);C.validate(x.m.state);
 });
-test('unknown selling or production time suppresses basket hourly without counting time twice',()=>{
- const x=setup();let sale=x.m.run('sellCart',input(x,{minutes:'',timeKnown:false}));assert.equal(C.saleTotals(sale,x.m.state).hourlyCents,null);assert.equal(C.hourlySummary(x.m.state).incomplete,1);
+test('legacy selling time is ignored; unknown production is excluded from basket hourly',()=>{
+ const x=setup();let sale=x.m.run('sellCart',input(x,{minutes:'',timeKnown:false}));assert.equal(C.saleTotals(sale,x.m.state).hourlyCents,26250);assert.equal(C.hourlySummary(x.m.state).incomplete,0);
  sale=x.m.run('editCart',{id:sale.id,...input(x,{minutes:0,timeKnown:true})});assert.equal(C.saleTotals(sale,x.m.state).timeComplete,true);
  x.m.run('editProduction',{id:x.batchB.id,productId:x.b.id,qty:10,minutes:'',timeKnown:false,materials:[{materialId:x.materialId,qty:5}]});assert.equal(C.hourlySummary(x.m.state).incomplete,1);
 });

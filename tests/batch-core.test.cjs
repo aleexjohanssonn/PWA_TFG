@@ -17,7 +17,7 @@ test('worked example: material transformation and partial paid sale', () => {
  const r=command(s,'sell',{productId:b.productId,qty:8,payment:400,minutes:12}); s=r.state;
  assert.equal(C.stock(s,b.productId),22); assert.equal(s.batches[0].remainingCostCents,22000);
  assert.equal(s.batches[0].remainingTimeSeconds,7920);
- assert.deepEqual(C.saleTotals(r.result), {costCents:8000,productionSeconds:2880,seconds:3600,netCents:32000,hourlyCents:32000,...(C.hourlySummary?{timeComplete:true}:{})});
+ const t=C.saleTotals(r.result,s); assert.equal(t.costCents,8000);assert.equal(t.productionSeconds,2880);assert.equal(t.seconds,t.hourlySeconds===undefined?3600:2880);assert.equal(t.netCents,32000);assert.equal(t.hourlyCents,t.hourlySeconds===undefined?32000:40000);if(C.hourlySummary)assert.equal(t.timeComplete,true);
  assert.deepEqual(C.totals(s),{incomingCents:40000,outgoingCents:30000,cashCents:10000});
 });
 test('failed overconsumption is aggregated and never mutates the input',()=>{

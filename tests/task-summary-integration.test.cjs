@@ -12,8 +12,8 @@ test('integration: mixed manufactured/resale sale reconciles product costs and t
  const sale=r.run('sellCart',{items:[{productId:a.id,qty:2,unitPrice:10},{productId:b.id,qty:2,unitPrice:20}],minutes:10});
  r.run('expense',{name:'Rent',payment:30,paidDate:'2026-12-02'});
  const before=JSON.stringify(r.state),x=model(r.state),expected=C.saleTotals(sale,r.state);
- assert.equal(x.card2.netCents,3600);assert.equal(x.card2.netCents,expected.netCents);assert.equal(x.card2.avgHourlyCents,7200);assert.equal(x.card2.attributedSeconds,1800);
- assert.equal(x.card2.purchaseOutCents,12000);assert.equal(x.cashCents,-9000);assert.equal(x.card3.allRows.reduce((n,x)=>n+x.netCents,0),x.card2.netCents);assert.equal(JSON.stringify(r.state),before);
+ assert.equal(x.card2.netCents,3600);assert.equal(x.card2.netCents,expected.netCents);assert.equal(x.card2.avgHourlyCents,4800);assert.equal(x.card2.attributedSeconds,1200);
+ assert.equal(x.card2.purchaseOutCents,12000);assert.equal(x.cashCents,-9000);assert.equal(x.card3.allRows.reduce((n,x)=>n+x.hourlyNetCents,0),x.card2.hourlyNetCents);assert.equal(JSON.stringify(r.state),before);
 });
 test('integration: settled older order belongs to its payment date; unpaid cost is not zero',()=>{
  const r=runner(),buy=r.run('purchase',{name:'Wax',unit:'kg',qty:2,payment:80,paid:false,received:false},20);
@@ -28,7 +28,7 @@ test('integration: pending order is unavailable for production, covers restockin
  // Partial pending order (1 kg < 1.56 kg need): last agreed cost ($50/kg, even unpaid) estimates only uncovered remainder (0.5556 kg)
  const partial=r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:1,payment:50,paid:false,received:false});
  const xPart=model(r.state),wPart=xPart.card4.buyNext[0];
- assert.equal(wPart.qty,0);assert.equal(wPart.pendingQty,1);assert.equal(wPart.pendingCovered,false);assert.equal(wPart.tone,'red');assert.equal(wPart.buyQty,0.6);assert.equal(wPart.estCostCents,2778);assert.equal(xPart.cashCents,5000);
+ assert.equal(wPart.qty,0);assert.equal(wPart.pendingQty,1);assert.equal(wPart.pendingCovered,false);assert.equal(wPart.tone,'red');assert.equal(wPart.buyQty,0.6);assert.equal(wPart.estCostCents,3000);assert.equal(xPart.cashCents,5000);
  assert.throws(()=>C.apply(r.state,'produce',{productId:p.id,qty:1,minutes:30,materials:[{materialId:buy.materialId,qty:1}]}),'pending material must remain unavailable for production');
  // Additional 4 kg pending (total 5 kg >= 1.56 kg need): fully covered, excluded from cost/shortfall and Card 1 Buy now
  r.run('purchase',{materialId:buy.materialId,name:'Wax',unit:'kg',qty:4,payment:200,paid:false,received:false});
@@ -39,7 +39,7 @@ test('integration: pending order is unavailable for production, covers restockin
  r.run('sell',{productId:p.id,qty:1,payment:50,minutes:0},1);
  const xEmpty=model(r.state);assert.equal(xEmpty.card4.makeNext[0].materialStatus,'pending');assert.equal(xEmpty.card4.buyNext[0].pendingCovered,true);
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
- const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$27.78)')&&htmlPart.includes('Delivery pending: 1 kg'));
+ const htmlPart=R.renderResumenHTML(xPart,L);assert.ok(htmlPart.includes('Buy ~0.6 kg more (~$30.00)')&&htmlPart.includes('Delivery pending: 1 kg'));
  const htmlFull=R.renderResumenHTML(xFull,L);assert.ok(htmlFull.includes('Delivery pending')&&htmlFull.includes('Delivery pending: 5 kg')&&!htmlFull.includes('Buy ~'));
  assert.ok(partial.id);
 });
@@ -80,7 +80,7 @@ test('summary clarity: outflows appear with no sales; dates, removals and unconf
 });
 test('summary clarity: period cash movements are separate from product-cost performance and help remains accessible',()=>{
  const r=runner(),p=r.run('product',{name:'Made'});r.run('produce',{productId:p.id,qty:2,minutes:60,noMaterials:true,materials:[]});r.run('sell',{productId:p.id,qty:1,payment:20,minutes:0});
- const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});const html=R.renderResumenHTML(model(r.state),L);assert.ok(html.includes('Cash and sales'));assert.ok(html.includes('Recorded cash change'));assert.ok(html.includes('Hourly return uses earnings after product costs, not the cash balance.'));assert.ok(html.includes('Recorded money in and out'));assert.ok(html.includes('data-resumen-help'));assert.ok(html.includes('Sales return per hour'));assert.ok(!html.includes('Your pay/h'));
+ const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});const html=R.renderResumenHTML(model(r.state),L);assert.ok(html.includes('Cash and sales'));assert.ok(html.includes('Recorded cash change'));assert.ok(html.includes('Only production with recorded time above zero is included.'));assert.ok(html.includes('Recorded money in and out'));assert.ok(html.includes('data-resumen-help'));assert.ok(html.includes('Return per production hour'));assert.ok(!html.includes('Your pay/h'));
 });
 test('compat fix: non-causal negative cash copy in EN & ES',()=>{
  const r=runner(),p=r.run('product',{name:'Candle'}),buy=r.run('purchase',{name:'Wax',unit:'kg',qty:2,payment:20},10);
@@ -123,15 +123,15 @@ test('compat fix: unified local calendar-day 7d/30d boundaries align sales, purc
 });
 test('compat fix: synced Card 1 copy (P4_NO_SALES_7D, P1_LOSS_SALE, P4_TOP_RESALE)',()=>{
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
- // P4_NO_SALES_7D -> references Last 30 days, never This month
+ // P4_NO_SALES_7D -> references 30 days or All time, never This month
  const r1=runner(),p1=r1.run('product',{name:'Seasonal'});r1.run('produce',{productId:p1.id,qty:10,minutes:60,noMaterials:true,materials:[]},20);r1.run('sell',{productId:p1.id,qty:1,payment:20,minutes:0},15);
- const h1=R.renderResumenHTML(model(r1.state),L);assert.ok(h1.includes('Last 30 days')&&!h1.includes('This month'));
+ const h1=R.renderResumenHTML(model(r1.state),L);assert.ok(h1.includes('30 days or All time')&&!h1.includes('This month'));
  // P1_LOSS_SALE on resale -> references product costs, never material costs
  const r2=runner(),p2=r2.run('product',{name:'Resold'});r2.run('resale',{productId:p2.id,qty:5,payment:100});r2.run('sell',{productId:p2.id,qty:1,payment:10,minutes:0});
  const h2=R.renderResumenHTML(model(r2.state),L);assert.ok(h2.includes('product costs')&&!h2.includes('material costs'));
- // P4_TOP_RESALE -> references sales return per hour, never best-paying
+ // P4_TOP_RESALE -> references return per production hour, never best-paying
  const r3=runner(),p3=r3.run('product',{name:'Resold'});r3.run('resale',{productId:p3.id,qty:10,payment:50});r3.run('sell',{productId:p3.id,qty:2,payment:60,minutes:30});
- const h3=R.renderResumenHTML(model(r3.state),L);assert.ok(h3.includes('sales return per hour')&&!h3.includes('best-paying'));
+ const h3=R.renderResumenHTML(model(r3.state),L);assert.equal(model(r3.state).card2.avgHourlyCents,null);assert.ok(!h3.includes('best-paying'));
 });
 test('compat fix: resale-only product with legacy template stays resale (never overwritten to manufacturing)',()=>{
  const r=runner(),p=r.run('product',{name:'Resold'}),m=r.run('purchase',{name:'Wax',unit:'kg',qty:5,payment:20});
@@ -153,7 +153,7 @@ test('compat fix: pending deliveries with insufficient history do not trigger un
  r2.run('purchase',{name:'Wax',unit:'kg',qty:1,payment:10,received:false,paid:true},1);
  const x2=model(r2.state);assert.equal(x2.card4.buyNext[0].pendingCovered,false);assert.equal(x2.card4.buyNext[0].awaitingDelivery,true);assert.equal(x2.card4.buyNext[0].tone,'info');assert.notEqual(x2.card1.code,'P1_BUY_FALLBACK');
 });
-test('presentation: neutral blue normal-tier bar on Card 3 retains amber low-stock badge',()=>{
+test('presentation: continuous performance gradient bar on Card 3 replaces blue normal bar and retains amber low-stock badge',()=>{
  const r=runner(),pHigh=r.run('product',{name:'High'}),pMid=r.run('product',{name:'Mid'}),pLow=r.run('product',{name:'Low'});
  r.run('produce',{productId:pHigh.id,qty:5,minutes:60,noMaterials:true,materials:[]},2);
  r.run('produce',{productId:pMid.id,qty:3,minutes:60,noMaterials:true,materials:[]},2); // 1 sold -> 2 ready (amber stock)
@@ -162,10 +162,10 @@ test('presentation: neutral blue normal-tier bar on Card 3 retains amber low-sto
  r.run('sell',{productId:pMid.id,qty:1,payment:18,minutes:0},1);  // $54/h (near avg)
  r.run('sell',{productId:pLow.id,qty:2,payment:8,minutes:0},1);   // $20/h
  const x=model(r.state),mid=x.card3.top3.find(row=>row.name==='Mid');
- assert.equal(mid.payBarTone,'blue');assert.equal(mid.stockTone,'amber');
+ assert.equal(mid.payBarTone,'avg');assert.ok(mid.payBarColor&&mid.payBarColor.startsWith('hsl('));assert.equal(mid.stockTone,'amber');
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
  const html=R.renderResumenHTML(x,L);
- assert.ok(html.includes('resumen-bar-blue')&&html.includes('badge-alerta')&&html.includes('2 ready'));
+ assert.ok(html.includes('resumen-bar-avg')&&html.includes(`background:${mid.payBarColor}`)&&!html.includes('resumen-bar-blue')&&html.includes('badge-alerta')&&html.includes('2 ready'));
 });
 test('presentation: History rename and cumulative Recorded cash balance placement on Home & Summary (above sticky toggle)',()=>{
  const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'../task-based');
@@ -284,9 +284,9 @@ test('all time: cash reconciles with Core while earnings, hourly return and rank
  const before=JSON.stringify(r.state),all=R.computeResumenModel(r.state,C,{nowMs:NOW,periodDays:'all'}),week=model(r.state);
  assert.equal(all.periodDays,'all');assert.equal(all.card2.salesInCents,13000);assert.equal(all.card2.expenseOutCents,9000);
  assert.equal(all.card2.cashChangeCents,4000);assert.equal(all.card2.cashChangeCents,C.totals(r.state).cashCents);
- assert.equal(all.card2.netCents,10000);assert.equal(all.card2.attributedSeconds,9000);assert.equal(all.card2.avgHourlyCents,4000);
+ assert.equal(all.card2.netCents,10000);assert.equal(all.card2.attributedSeconds,7200);assert.equal(all.card2.avgHourlyCents,5000);
  assert.equal(all.card2.priorNetCents,null);assert.equal(all.card2.deltaPct,null);
- assert.equal(all.card3.allRows.length,2);assert.equal(week.card3.allRows.length,1);
+ assert.equal(all.card3.allRows.length,1);assert.equal(week.card3.allRows.length,1);
  assert.equal(week.card2.cashChangeCents,5000);assert.equal(week.card2.netCents,6000);assert.equal(JSON.stringify(r.state),before);
  const L=require('../task-based/i18n.js');L.setLanguage('en',{getItem(){},setItem(){}});
  const html=R.renderResumenHTML(all,L);assert.ok(html.includes('Recorded cash balance')&&html.includes('$40.00'));
@@ -300,12 +300,12 @@ test('all time: expenses without sales produce negative cash without an invented
  for(const lang of ['en','es']){const L=require('../task-based/i18n.js');L.setLanguage(lang,{getItem(){},setItem(){}});
  const html=R.renderResumenHTML(all,L);assert.ok(html.includes('-$30.00'));assert.ok(!html.includes('undefined')&&!html.includes('NaN'));assert.ok(!html.includes('data-resumen-help'));}
 });
-test('all time: older unknown time hides hourly return without affecting complete recent sales',()=>{
+test('all time: older unknown time is excluded without affecting complete recent sales',()=>{
  const r=runner(),old=r.run('product',{name:'Old'}),recent=r.run('product',{name:'Recent'});
  r.run('produce',{productId:old.id,qty:1,materials:[],noMaterials:true,timeKnown:false},50);
  r.run('sell',{productId:old.id,qty:1,payment:10,minutes:0},45);
  r.run('produce',{productId:recent.id,qty:1,materials:[],noMaterials:true,minutes:60},2);
  r.run('sell',{productId:recent.id,qty:1,payment:20,minutes:0},1);
  const all=R.computeResumenModel(r.state,C,{nowMs:NOW,periodDays:'all'});
- assert.equal(all.card2.timeState,'incomplete');assert.equal(all.card2.avgHourlyCents,null);assert.equal(model(r.state).card2.avgHourlyCents,2000);
+ assert.equal(all.card2.timeState,'partial');assert.equal(all.card2.avgHourlyCents,2000);assert.equal(model(r.state).card2.avgHourlyCents,2000);
 });
