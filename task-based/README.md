@@ -243,3 +243,18 @@ At Alexander's request, Summary now combines the previous cash module with the l
 ## Published release v2.28.1 — 2 December 2026
 
 Includes the pending-order fallback correction, aligned Inventory action buttons, History clock icon, combined cash/sales card, All time filter, and corrected label/value order in hourly help. Prior sections describe intermediate local states. Business records are excluded from publication. Verification: 156 automated checks; mobile ES/EN period/help checks. This is developer verification, not new participant evaluation.
+
+
+## Local v2.28.7 — 3 December 2026
+
+Includes Sigvard's proposed v2.28.5 audit improvements, with Alexander's requested fixes: Return/h extrema exclude products without calculable time, which appear unranked at the end of View all; new unused material purchases can be corrected after earlier production used the same material; later consumption and increased consumption in corrected historical batches remain protected. History and Core share the same eligibility check. Summary has a framed bar-chart icon. This local version is not yet a GitHub Pages release.
+
+
+## Local v2.29.3 — 3 December 2026
+
+Hourly return now uses earnings and allocated production time from sold manufactured units with known, positive production duration. Selling-time capture is removed; historical fields are kept for backup/edit compatibility and ignored by the indicator. Resale, unknown-time and zero-time portions are excluded from both numerator and denominator. Receipts for mixed-source products are allocated per unit with cent conservation. Aggregate and product averages are time-weighted, and partial coverage no longer hides usable results. Cash, total sales and product-cost earnings retain their original scope; resale remains in Sales/Revenue but not Return/h. Home and chooser dialogs are more compact; the offline note is below the Home cards and dialogs inherit the selected language. These changes are local and have not been evaluated by participants or published.
+
+
+## Review snapshot v2.29.5 — 3 December 2026
+
+Includes the production-only hourly model above, more spacious Home cards, a 20 px gap below monthly-payment reminders, and a matching 20 px gap above the empty-Summary Go to Home button. Prepared on a review branch, not deployed to GitHub Pages. Verification: 183 tests passed; mobile ES/EN and offline checks completed locally.

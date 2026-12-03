@@ -198,17 +198,13 @@ test('S2 (Pure resale kiosk): zero manufacturing/materials/templates, P1_BUY_RES
   assert.ok(h7.es.includes('Preparar o reponer (productos)'));
   assert.ok(h7.en.includes('Product bought for resale'));
   assert.ok(h7.en.includes('Make or restock next (products)'));
-  assert.equal(m7.card3.top3[0].name, 'Agua mineral 500ml');
-  assert.equal(m7.card3.top3[0].hourlyCents, 4500);
+  assert.equal(m7.card3.allRows.length,0); assert.equal(m7.card2.avgHourlyCents,null);
 
   // Now restock Gum generously -> Card 4 allClear, Card 1 promotes P4_TOP_RESALE
   r.run('resale', {productId: pGum.id, qty: 30, payment: 15}, 0);
   const {m7: mOk, h7: hOk} = assertImmutabilityAndPeriods(r.state, 'S2 Resale Healthy');
   assert.equal(mOk.card4.allClear, true);
-  assert.equal(mOk.card1.code, 'P4_TOP_RESALE');
-  assert.equal(mOk.card1.product, 'Agua mineral 500ml');
-  assert.ok(hOk.es.includes('Prioriza vender y reponer Agua mineral 500ml'));
-  assert.ok(hOk.en.includes('Prioritize selling and restocking Agua mineral 500ml'));
+  assert.equal(mOk.card1.code,'P4_RESALE_OK');assert.equal(mOk.card2.avgHourlyCents,null);assert.ok(!hOk.en.includes('Record production time'));
 
   // Sub-probe S2b: Pure resale kiosk where all sales have known 0 selling minutes -> Card 1 triggers P4_ZERO_TIME_OK (not missing time)
   const r0 = makeRunner();
@@ -217,15 +213,15 @@ test('S2 (Pure resale kiosk): zero manufacturing/materials/templates, P1_BUY_RES
   r0.run('sell', {productId: p0.id, qty: 2, payment: 6, minutes: 0}, -1);
   const {m7: mZeroResale, h7: hZeroResale} = assertImmutabilityAndPeriods(r0.state, 'S2b Resale 0-min');
   assert.equal(mZeroResale.card2.timeState, 'zero_recorded');
-  assert.equal(mZeroResale.card1.code, 'P4_ZERO_TIME_OK');
-  assert.ok(hZeroResale.en.includes('with no recorded duration') && !hZeroResale.en.includes('durations are missing'));
-  assert.ok(hZeroResale.es.includes('sin tiempo registrado') && !hZeroResale.es.includes('falta registrar algunos tiempos'));
+  assert.equal(mZeroResale.card1.code, 'P4_RESALE_OK');
+  assert.ok(hZeroResale.en.includes('Resale is excluded from return per production hour.'));
+  assert.ok(hZeroResale.es.includes('La reventa no se incluye'));
 });
 
 // ---------------------------------------------------------------------------
 // S3: Mixed manufactured + resale workshop (blended hourly & dual-source SKU)
 // ---------------------------------------------------------------------------
-test('S3 (Mixed workshop): dual-source SKU (production + resale) and 0-min resale inflating blended hourly return', () => {
+test('S3 (Mixed workshop): dual-source SKU (production + resale) and resale excluded from production hourly return', () => {
   const r = makeRunner();
   const pHybrid = r.run('product', {name: 'Taza pintada (propia y reventa)'}, -20);
   const pMade = r.run('product', {name: 'Vela artesanal aromática'}, -20);
@@ -256,27 +252,25 @@ test('S3 (Mixed workshop): dual-source SKU (production + resale) and 0-min resal
   r.run('sell', {productId: pResale.id, qty: 10, payment: 50, minutes: 0}, -1);
 
   const {m7} = assertImmutabilityAndPeriods(r.state, 'S3 Mixed Workshop');
-  // Card 2 blended aggregate: net = $15 + $20 + $40 = $75 in 2h = $37.50/h!
+  // Total product earnings remain $75; hourly earnings include only manufactured allocations.
   assert.equal(m7.card2.netCents, 7500);
   assert.equal(m7.card2.attributedSeconds, 7200);
   assert.equal(m7.card2.timeState, 'complete');
-  assert.equal(m7.card2.avgHourlyCents, 3750, 'AUDIT FINDING: 0-minute resale profit ($40) inflates Card 2 avgHourlyCents to $37.50/h');
+  assert.equal(m7.card2.hourlyNetCents,3067);assert.equal(m7.card2.avgHourlyCents,1534,'Only 2/3 of hybrid revenue and its production cost enter manufacturing return');
 
-  // Card 3: BOTH timed manufactured items ($20/h and $15/h) fall below 0.75 * $37.50 = $28.13/h and turn RED!
+  // Card 3 compares manufactured earnings against the eligible-production average.
   const madeRow = m7.card3.allRows.find(x => x.productId === pMade.id);
   const hybRow = m7.card3.allRows.find(x => x.productId === pHybrid.id);
   const resRow = m7.card3.allRows.find(x => x.productId === pResale.id);
   assert.equal(madeRow.hourlyCents, 2000);
-  assert.equal(madeRow.payBarTone, 'red', 'AUDIT FINDING: highest-earning timed product ($20/h) turns RED because 0-min resale inflated avg to $37.50/h');
-  assert.equal(hybRow.hourlyCents, 1500);
+  assert.equal(madeRow.payBarTone,'green');
+  assert.equal(hybRow.hourlyCents,1067);
   assert.equal(hybRow.payBarTone, 'red');
-  assert.equal(hybRow.busyWork, true, 'AUDIT FINDING: Hybrid flagged busyWork (3 units, 1h >= median 1h) under inflated avg');
-  assert.equal(resRow.hourlyCents, null);
-  assert.equal(resRow.timeState, 'zero_recorded');
-  assert.equal(resRow.payBarTone, 'neutral');
-  // Card 1 escalates P3_BUSY_WORK comparing $15/h against inflated $37.50/h!
+  assert.equal(hybRow.busyWork,true);
+  assert.equal(resRow,undefined);
+  // Card 1 uses the same eligible-production average.
   assert.equal(m7.card1.code, 'P3_BUSY_WORK');
-  assert.equal(m7.card1.avgRateCents, 3750);
+  assert.equal(m7.card1.avgRateCents,1534);
 
   // Confirm dual-source SKU keeps manufacturing draft when low stock (not classified as resaleOnly)
   r.run('sell', {productId: pHybrid.id, qty: 3, payment: 22, minutes: 0}, 0); // 0 stock left
@@ -457,7 +451,7 @@ test('S6 (Baskets, edits & cancellations): discounted sellCart, loss basket, edi
   }, -3);
   const tCart1 = Core.saleTotals(cart1, r.state);
   // Production time: 2*20m (2400s) + 2*10m (1200s) = 3600s; selling time = 600s ONCE -> total 4200s
-  assert.equal(tCart1.seconds, 4200, 'Shared selling time & batch timeSeconds counted exactly once');
+  assert.equal(tCart1.seconds,3600,'Only allocated production time is counted');
   assert.equal(tCart1.costCents, 1200);
   assert.equal(tCart1.netCents, 2800);
 
@@ -489,11 +483,11 @@ test('S6 (Baskets, edits & cancellations): discounted sellCart, loss basket, edi
   assert.equal(mClean.card2.salesInCents, 4500);
   assert.equal(mClean.card2.netCents, 3300); // $45 - $12
   // Attributed seconds: 2*30m (3600s) + 2*10m (1200s) + 10m (600s) = 5400s
-  assert.equal(mClean.card2.attributedSeconds, 5400);
+  assert.equal(mClean.card2.attributedSeconds, 4800);
   assert.equal(mClean.card2.otherExpensesCents, 0, 'Cancelled expense excluded');
   assert.equal(mClean.card2.purchaseOutCents, 0, 'Cancelled purchase excluded');
   assert.equal(mClean.readyUnitsTotal, 26, 'Cancelled batch excluded (8+8+10=26)');
-  assert.equal(mClean.card3.allRows.reduce((s, x) => s + x.seconds, 0), 5400, 'Card 3 line seconds sum exactly to Card 2 attributedSeconds');
+  assert.equal(mClean.card3.allRows.reduce((s, x) => s + x.seconds, 0), 4800, 'Card 3 line seconds sum exactly to Card 2 attributedSeconds');
   assert.equal(mClean.card3.allRows.reduce((s, x) => s + x.netCents, 0), 3300, 'Card 3 line netCents sum exactly to Card 2 netCents');
   assert.notEqual(mClean.card1.code, 'P1_LOSS_SALE', 'Cancelled loss sale must not trigger P1_LOSS_SALE');
 
@@ -526,7 +520,7 @@ test('S6 (Baskets, edits & cancellations): discounted sellCart, loss basket, edi
   }, -1); // Jacket net -$10, Belt net +$20, basket net +$10
   const mMask = Resumen.computeResumenModel(rBasket.state, Core, {nowMs: NOW, periodDays: 7});
   assert.notEqual(mMask.card1.code, 'P1_LOSS_SALE', 'AUDIT NOTE: Basket-level netCents > 0 masks an individual loss-making line from Card 1');
-  assert.ok(mMask.card3.allRows.find(x => x.productId === pHigh.id).netCents < 0);
+  assert.equal(mMask.card3.allRows.length,0);assert.ok(Core.saleLineTotals(rBasket.state.sales[0],rBasket.state).find(x=>x.productId===pHigh.id).netCents<0);
 });
 
 // ---------------------------------------------------------------------------
@@ -593,13 +587,12 @@ test('S7 (Calendar boundaries & time states): Day -6/-7/-29/-30 cutoffs, sparse 
   assert.equal(mZero.card4.buyNext[0].daysLeft, null);
   assert.ok(pUnused.id);
 
-  // Add 1 sale with explicit timeKnown: false -> switches to 'incomplete'
+  // Legacy unknown selling time does not change known-zero production time.
   rSparse.run('sell', {productId: pMade.id, qty: 1, payment: 10, timeKnown: false}, 0);
   const {m7: mInc, h7: hInc} = assertImmutabilityAndPeriods(rSparse.state, 'S7c Incomplete Time');
-  assert.equal(mInc.card2.timeState, 'incomplete');
-  assert.equal(mInc.card2.incompleteCount, 1);
+  assert.equal(mInc.card2.timeState,'zero_recorded');assert.equal(mInc.card2.incompleteCount,0);
   assert.equal(mInc.card2.avgHourlyCents, null);
-  assert.ok(hInc.en.includes('Incomplete time') && hInc.en.includes('Go to History'));
+  assert.ok(hInc.en.includes('No recorded duration'));
 
   // Part C: Older sales only (0 sales in last 7d) viewed under v2.28.1 default 'all' period
   const rOld = makeRunner();
@@ -748,21 +741,21 @@ test('i18n completeness: every Spanish string key in resumen.js has an EN entry 
   assert.deepEqual(missing, [], `Missing EN translations in i18n.js: ${missing.join(', ')}`);
 });
 
-test('visual polish: light Avg pill clamped 16..84% with exact hairline stem & magnifying-glass Summary tab icon', () => {
+test('visual polish: light Avg pill clamped 16..84% with exact hairline stem & chart Summary tab icon', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const css = fs.readFileSync(path.join(__dirname, '../task-based/summary.css'), 'utf8');
   const htmlFile = fs.readFileSync(path.join(__dirname, '../task-based/index.html'), 'utf8');
   assert.ok(css.includes('.resumen-avg-pill') && css.includes('background:var(--fondo)') && css.includes('border:1px solid var(--gris-borde)'));
   assert.ok(css.includes('.resumen-avg-stem') && css.includes('border-left:2px dashed var(--gris-oscuro)'));
-  assert.ok(htmlFile.includes('data-view="summary"') && htmlFile.includes('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/>'));
+  assert.ok(htmlFile.includes('data-view="summary"') && htmlFile.includes('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-4m5 4V8m5 8v-6"/>'));
   // Trigger extreme hairlinePct (100% in S3-like case) to confirm pill clamps to 84% while stem stays at exact 100%
   const r = makeRunner();
   const p1 = r.run('product', {name: 'Made'}), p2 = r.run('product', {name: 'Resold'});
   r.run('produce', {productId: p1.id, qty: 5, minutes: 60, noMaterials: true, materials: []});
-  r.run('resale', {productId: p2.id, qty: 5, payment: 5});
+  r.run('produce',{productId:p2.id,qty:5,minutes:60,noMaterials:true,materials:[]});
   r.run('sell', {productId: p1.id, qty: 1, payment: 10, minutes: 0});
-  r.run('sell', {productId: p2.id, qty: 1, payment: 45, minutes: 0});
+  r.run('sell', {productId: p2.id, qty: 1, payment: 10, minutes: 0});
   const m = Resumen.computeResumenModel(r.state, Core, {nowMs: NOW, periodDays: 7});
   assert.equal(m.card3.hairlinePct, 100);
   const out = assertCleanHtml(m, 'Visual Avg Pill');

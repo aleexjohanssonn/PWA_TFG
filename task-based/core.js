@@ -249,12 +249,28 @@
     }
     return batch;
   }
+  function purchaseHasDependentProduction(state, purchase) {
+    if (purchase.status === 'pending') return false;
+    const usedQty = row => (row.consumptions || []).filter(c => c.materialId === purchase.materialId).reduce((sum,c) => sum + c.qty, 0);
+    return state.batches.some(batch => {
+      if (batch.cancelled || !usedQty(batch)) return false;
+      if (batch.sequence > purchase.sequence) return true;
+      // An older batch can consume current inventory when corrected. Its original
+      // sequence alone is therefore not enough to prove the new purchase unused.
+      const revisions = batch.revisions || [];
+      if (!revisions.length) return !!batch.editedAt && batch.editedAt >= purchase.createdAt;
+      return revisions.some((revision,index) => {
+        const after = index + 1 < revisions.length ? revisions[index+1].before : batch;
+        return revision.changedAt >= purchase.createdAt && usedQty(after) > usedQty(revision.before);
+      });
+    });
+  }
   function editPurchase(state, input) {
     const purchase = activeRecord(state.purchases, input.id, 'El registro de compra');
     if(purchase.status==='pending'){const qty=quantity(input.qty),costCents=cents(input.payment);revised(purchase);Object.assign(purchase,{qty,costCents,paymentCents:purchase.paymentCents?costCents:0,reference:input.reference===undefined?(purchase.reference||''):reference(input.reference),expectedDate:input.expectedDate?calendarDate(input.expectedDate):''});return purchase;}
     if(purchase.paymentCents===0)fail('Registra la entrega y el pago antes de corregir esta compra.');
     const material = state.materials.find(m => m.id === purchase.materialId);
-    if (state.batches.some(b => !b.cancelled && b.consumptions.some(c => c.materialId === material.id))) fail('Este material ya se utilizó en una fabricación. Esta versión no permite editar la compra para no alterar costes posteriores. Puedes editar la fabricación o la venta desde el historial.');
+    if (purchaseHasDependentProduction(state, purchase)) fail('El material de esta compra ya se utilizó o pudo utilizarse en una fabricación posterior. Corrige primero la fabricación relacionada.');
     const qty = quantity(input.qty), paymentCents = cents(input.payment);
     revised(purchase);
     material.qty = roundQty(material.qty - purchase.qty + qty);
@@ -423,7 +439,7 @@
       result={...event(next,'batch'),source:'resale',productId:p.id,productName:p.name,qty,costCents,purchaseCents:costCents,timeSeconds:0,timeKnown:true,remainingQty:qty,remainingCostCents:costCents,remainingTimeSeconds:0,consumptions:[],reference:reference(input.reference)};next.batches.push(result);
     } else if (command === 'cancelPurchase') {
       result=activeRecord(next.purchases,input.id,'La compra');const m=next.materials.find(m=>m.id===result.materialId);
-      if(result.status!=='pending' && next.batches.some(b=>!b.cancelled&&b.consumptions.some(c=>c.materialId===m.id)))fail('Este material ya se utilizó en una fabricación. Esta versión no permite editar la compra para no alterar costes posteriores. Puedes editar la fabricación o la venta desde el historial.');
+      if(purchaseHasDependentProduction(next,result))fail('El material de esta compra ya se utilizó o pudo utilizarse en una fabricación posterior. Corrige primero la fabricación relacionada.');
       if(result.status!=='pending'){m.qty=roundQty(m.qty-result.qty);m.valueCents-=result.costCents??result.paymentCents;}result.cancelled=true;result.cancelledAt=new Date().toISOString();
     } else if (command === 'receivePurchase') {
       result=activeRecord(next.purchases,input.id,'La compra');if(result.status!=='pending')fail('La entrega ya está registrada.');
@@ -471,21 +487,37 @@
     validate(next);
     return {state: next, result};
   }
+  // Legacy selling-time fields remain valid stored data, but do not enter this indicator.
+  // Allocate each product's receipts across its FIFO units before selecting eligible production.
   function saleTotals(sale, state) {
-    const costCents = sale.allocations.reduce((sum, a) => sum + a.costCents, 0);
-    const productionSeconds = sale.allocations.reduce((sum, a) => sum + a.productionSeconds, 0);
-    const seconds = productionSeconds + sale.sellingSeconds;
-    const timeComplete = sellingTimeKnown(sale) && sale.allocations.every(a => {
-      const batch = state && Array.isArray(state.batches) && state.batches.find(b => b.id === a.batchId);
-      return batch ? productionTimeKnown(batch) : a.productionTimeKnown === undefined ? a.productionSeconds > 0 : a.productionTimeKnown;
-    });
-    return {costCents, productionSeconds, seconds, timeComplete, netCents: sale.paymentCents - costCents, hourlyCents: timeComplete && seconds > 0 ? (sale.paymentCents - costCents) * 3600 / seconds : null};
+    const costCents = sale.allocations.reduce((sum,a)=>sum+a.costCents,0);
+    const productionSeconds = sale.allocations.reduce((sum,a)=>sum+a.productionSeconds,0);
+    const lines=sale.items||[{productId:sale.productId,paymentCents:sale.paymentCents}];
+    let hourlyNetCents=0, hourlySeconds=0, hourlyRevenueCents=0, hourlyCostCents=0, hourlyQty=0, excludedCount=0, unknownCount=0, manufacturedCount=0;
+    for(const line of lines) {
+      const allocations=sale.allocations.filter(a=>!state || state.batches.find(b=>b.id===a.batchId)?.productId===line.productId);
+      const payments=splitAmount(line.paymentCents,allocations.map(a=>a.qty));
+      allocations.forEach((a,i)=>{
+        const batch=state?.batches.find(b=>b.id===a.batchId);
+        if(batch?.source==='resale')return;
+        manufacturedCount++;
+        const known=batch?productionTimeKnown(batch):(a.productionTimeKnown??a.productionSeconds>0);
+        if(!known)unknownCount++;
+        if(!known || a.productionSeconds<=0){excludedCount++;return;}
+        hourlyQty+=a.qty;hourlyRevenueCents+=payments[i];hourlyCostCents+=a.costCents;
+        hourlyNetCents+=payments[i]-a.costCents;hourlySeconds+=a.productionSeconds;
+      });
+    }
+    return {costCents,productionSeconds,seconds:hourlySeconds,timeComplete:unknownCount===0,
+      netCents:sale.paymentCents-costCents,hourlyNetCents,hourlyRevenueCents,hourlyCostCents,
+      hourlySeconds,hourlyQty,excludedCount,unknownCount,manufacturedCount,
+      hourlyCents:hourlySeconds>0?hourlyNetCents*3600/hourlySeconds:null};
   }
   function hourlySummary(state) {
-    const rows = state.sales.filter(s => !s.cancelled).map(s => saleTotals(s,state));
-    const incomplete = rows.filter(s => !s.timeComplete).length;
-    const seconds = rows.reduce((sum,s)=>sum+s.seconds,0), netCents = rows.reduce((sum,s)=>sum+s.netCents,0);
-    return {count:rows.length, incomplete, seconds, hourlyCents:!incomplete && seconds>0 ? netCents*3600/seconds : null};
+    const rows=state.sales.filter(s=>!s.cancelled).map(s=>saleTotals(s,state));
+    const incomplete=rows.filter(s=>!s.timeComplete).length;
+    const seconds=rows.reduce((sum,s)=>sum+s.hourlySeconds,0),netCents=rows.reduce((sum,s)=>sum+s.hourlyNetCents,0);
+    return {count:rows.length,incomplete,seconds,hourlyCents:seconds>0?netCents*3600/seconds:null};
   }
   function templateMaterials(state, productId, qty) {
     const p = product(state, productId);
@@ -563,5 +595,5 @@
     const outgoingCents = state.purchases.filter(p=>!p.cancelled).reduce((s, p) => s + p.paymentCents, 0) + state.batches.filter(b=>!b.cancelled&&b.source==='resale').reduce((sum,b)=>sum+b.purchaseCents,0) + (state.expenses||[]).filter(e=>!e.cancelled).reduce((sum,e)=>sum+e.paymentCents,0);
     return {incomingCents, outgoingCents, cashCents: incomingCents - outgoingCents};
   }
-  return {VERSION, units, empty, validate, apply, stock, saleTotals, totals, hourlySummary, templateMaterials, productionTimeKnown, productionDraft, cartQuote, priceSuggestion, saleLineTotals, saleAvailability, localDate, dueExpenses};
+  return {VERSION, units, empty, validate, apply, purchaseHasDependentProduction, stock, saleTotals, totals, hourlySummary, templateMaterials, productionTimeKnown, productionDraft, cartQuote, priceSuggestion, saleLineTotals, saleAvailability, localDate, dueExpenses};
 });

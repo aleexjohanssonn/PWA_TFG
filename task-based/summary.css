@@ -81,7 +81,7 @@
 
 #view-summary .card { margin-bottom:14px; }
 #view-summary .btn { margin-top:0; }
-#view-summary .resumen-c1 .btn { margin-top:10px; }
+#view-summary .resumen-c1 .btn { margin-top:var(--space-module); }
 
 /* Sales performance and cash movements are different measures. */
 .resumen-period-scope { margin:0 0 6px;font-size:.78rem;color:var(--gris-medio); }

@@ -6,11 +6,6 @@
   const Resumen = window.ResumenModule;
   const languageStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
   I18n.init(languageStorage);
-  // Modal dialogs make the header inert, so each has its own language controls.
-  document.querySelectorAll('dialog').forEach(dialog=>{
-    const controls=document.querySelector('header .language-switch').cloneNode(true);
-    controls.classList.add('dialog-language'); dialog.prepend(controls);
-  });
   I18n.capture(document);
   const t = I18n.t, f = I18n.fragment, h = I18n.markup, html = I18n.html;
   const errors = new Map();
@@ -339,7 +334,7 @@
   function row(label,value) { return html`<div class="detail-row"><span>${escape(label)}</span><strong translate="no" class="${/^\$-?[0-9.]+(?:\/h)?$/.test(String(value))?'numeric-value':''}">${escape(value)}</strong></div>`; }
   function saleDetails(sale) {
     const t=Core.saleTotals(sale,state);
-    return row(f('Coste de los productos vendidos'),money(t.costCents))+row(f('Tiempo de fabricación asignado'),sale.allocations.every(a=>Core.productionTimeKnown(state.batches.find(b=>b.id===a.batchId)))?duration(t.productionSeconds):f('Tiempo incompleto'))+row(f('Tiempo adicional de venta'),sale.timeKnown===false?f('Sin tiempo registrado'):duration(sale.sellingSeconds))+row(f('Después del coste de los productos'),money(t.netCents))+row(f('Por hora, después del coste de los productos'),t.hourlyCents===null?f(t.timeComplete?'Sin duración registrada':'Tiempo incompleto'):money(t.hourlyCents)+'/h')+h('<p class="hint">No incluye alquiler, transporte, impuestos ni otros gastos. El tiempo asignado puede proceder de días anteriores; no es todo el trabajo de hoy.</p><details><summary>Origen de los productos vendidos</summary><p class="hint">Se utilizan primero las entradas de productos más antiguas con unidades disponibles.</p><ul>')+sale.allocations.map(a=>h('<li>')+quantity(a.qty)+' '+I18n.unitLabel('unidades',a.qty)+' · '+escape(date(state.batches.find(b=>b.id===a.batchId).createdAt))+' · '+money(a.costCents)+h('</li>')).join('')+h('</ul></details>');
+    return row(f('Coste de los productos vendidos'),money(t.costCents))+row(f('Tiempo de fabricación asignado'),duration(t.hourlySeconds))+row(f('Después del coste de los productos'),money(t.netCents))+row(f('Rendimiento por hora de fabricación'),t.hourlyCents===null?f(t.timeComplete?'Sin duración registrada':'Tiempo incompleto'):money(t.hourlyCents)+'/h')+h('<p class="hint">Solo incluye fabricación con tiempo registrado mayor que cero. No incluye reventa ni otros gastos. El tiempo se asigna a las unidades vendidas.</p><details><summary>Origen de los productos vendidos</summary><p class="hint">Se utilizan primero las entradas de productos más antiguas con unidades disponibles.</p><ul>')+sale.allocations.map(a=>h('<li>')+quantity(a.qty)+' '+I18n.unitLabel('unidades',a.qty)+' · '+escape(date(state.batches.find(b=>b.id===a.batchId).createdAt))+' · '+money(a.costCents)+h('</li>')).join('')+h('</ul></details>');
   }
   function showSaleResult(sale) {
     resultSale=sale.id;
@@ -357,8 +352,8 @@
     if (kind==='batch') content+=row(f('Unidades fabricadas'),quantity(e.qty))+row(f('Unidades que quedan'),quantity(e.remainingQty))+row(f('Materiales utilizados'),money(e.costCents))+row(f('Tiempo total'),Core.productionTimeKnown(e)?duration(e.timeSeconds):f('Sin tiempo registrado'))+h('<ul>')+e.consumptions.map(c=>h('<li>')+escape(c.materialName)+': '+quantity(c.qty)+' '+escape(I18n.unitLabel(c.unit,c.qty))+h('</li>')).join('')+h('</ul>');
     else if (kind==='purchase') content+=row(f('Cantidad comprada'),quantity(e.qty)+' '+I18n.unitLabel(material.unit,e.qty))+row(f('Total pagado'),money(e.paymentCents));
     else content+=cartDetails(e)+row(f('Unidades vendidas'),quantity(e.qty))+row(f('Total recibido'),money(e.paymentCents))+saleDetails(e);
-    const purchaseUsed = kind==='purchase' && e.status!=='pending' && state.batches.some(b=>!b.cancelled && b.consumptions.some(c=>c.materialId===e.materialId));
-    if (purchaseUsed) content+=h('<p class="alerta-info">Este material ya se usó en una fabricación. La edición de esta compra está bloqueada para proteger los costes posteriores. Esta versión permite corregir las fabricaciones y ventas desde sus propios registros.</p>');
+    const purchaseUsed = kind==='purchase' && Core.purchaseHasDependentProduction(state,e);
+    if (purchaseUsed) content+=h('<p class="alerta-info">Esta compra puede haber afectado a costes de fabricación. Corrige primero las fabricaciones relacionadas antes de cambiar o eliminar la compra.</p>');
     else if (!e.cancelled) content=html`<div class="detail-actions"><button type="button" class="btn btn-azul" data-edit="${escape(e.id)}" data-kind="${kind}">Editar registro</button></div>`+content;
     if(e.reference)content+=row(t('Referencia'),e.reference);
     if(kind==='purchase'){content+=row(t('Entrega'),t(e.status==='pending'?'Pendiente de recibir':'Recibido'))+row(t('Importe de la compra'),money(e.costCents??e.paymentCents));if(e.expectedDate)content+=row(t('Entrega prevista'),e.expectedDate);}
@@ -382,7 +377,7 @@
       $('purchase-material-choice').hidden=true; $('material-name-field').hidden=false;
       $('purchase-qty').value=e.qty; $('purchase-payment').value=((e.costCents??e.paymentCents)/100).toFixed(2);
       $('purchase-received').checked=e.status!=='pending';$('purchase-pending').checked=e.status==='pending';$('purchase-paid').checked=e.paymentCents>0;$('purchase-unpaid').checked=!e.paymentCents;$('purchase-received').disabled=true;$('purchase-paid').disabled=true;$('purchase-receipt-group').disabled=true;$('purchase-payment-group').disabled=true;$('purchase-reference').value=e.reference||'';$('purchase-arrival').value=e.expectedDate||'';$('purchase-arrival-field').hidden=e.status!=='pending';$('purchase-reference-options').open=!!e.reference;
-      $('purchase-edit-note').textContent=f('Corrige cantidad o importe. Si este material ya se usó en una fabricación, la corrección de la compra estará bloqueada en esta versión.');
+      $('purchase-edit-note').textContent=f('Corrige la cantidad o el importe. La compra se puede corregir mientras no haya afectado a una fabricación posterior.');
     } else {
       const linked=state.sales.filter(s=>!s.cancelled && s.allocations.some(a=>a.batchId===id));
       $('production-product').value=e.productId; productionChoice=e.productId; productionSource=null; $('production-product').disabled=true; $('new-product-production').disabled=true;
@@ -404,7 +399,7 @@
       if (affected.length) content+=h('<p class="alerta-info">También se recalcularán el coste y el tiempo de fabricación asignados a ')+affected.length+(affected.length===1?h(' venta. El importe cobrado no cambia.</p>'):h(' ventas. Sus importes cobrados no cambian.</p>'));
       content+=h('<p class="hint">El material que se mantiene conserva su coste registrado. Si añades consumo, la parte adicional usa el valor del material disponible ahora. Otras fabricaciones conservan sus costes.</p>');
     } else content+=row(editing.kind==='sale'?f('Total recibido'):f('Total pagado'),money(before.paymentCents)+' → '+money(after.paymentCents));
-    if (editing.kind==='sale') content+=row(f('Tiempo adicional'),(before.timeKnown===false?t('Sin tiempo registrado'):duration(before.sellingSeconds))+' → '+(after.timeKnown===false?t('Sin tiempo registrado'):duration(after.sellingSeconds)))+h('<p>Se actualizarán el saldo y las unidades disponibles. Las demás ventas no cambiarán.</p>');
+    if (editing.kind==='sale') content+=h('<p>Se actualizarán el saldo y las unidades disponibles. Las demás ventas no cambiarán.</p>');
     if(after.items) content+=h('<h3>Antes</h3>')+cartDetails(before)+h('<h3>Después</h3>')+cartDetails(after);
     content+=row(f('Saldo registrado'),money(Core.totals(state).cashCents)+' → '+money(Core.totals(change.state).cashCents));
     pendingEdit={command,input,snapshot,kind:editing.kind,origin:editing.kind==='sale'?'sale-dialog':null};
@@ -437,7 +432,7 @@
       const linked=state.sales.filter(s=>!s.cancelled && s.allocations.some(a=>a.batchId===editing.id));
       $('production-edit-note').textContent=linked.length?f('Esta fabricación tiene ')+linked.length+f(linked.length===1?' venta. No puedes':' ventas. No puedes')+f(' indicar menos unidades que las ya vendidas. Si cambias materiales o tiempo, se actualizarán sus costes y tiempos asignados.'):t('Corrige las unidades, los materiales o el tiempo sin borrar esta fabricación.');
     }
-    if (editing?.kind==='purchase') $('purchase-edit-note').textContent=t('Corrige cantidad o importe. Si este material ya se usó en una fabricación, la corrección de la compra estará bloqueada en esta versión.');
+    if (editing?.kind==='purchase') $('purchase-edit-note').textContent=t('Corrige la cantidad o el importe. La compra se puede corregir mientras no haya afectado a una fabricación posterior.');
     // Change unit labels without replacing material rows or losing quantities.
     for (const select of document.querySelectorAll('.consumption-material')) {
       for (const option of select.options) {
@@ -518,7 +513,7 @@
   }
   function renderHourlyExample() {
     const period=Resumen.computeResumenModel(state,Core,{periodDays:resumenPeriod,metric:resumenMetric}).card2;
-    $('hourly-live-example').innerHTML=period.empty?h('<p>Registra una venta para ver aquí un ejemplo con tus datos.</p>'):row(t('Periodo seleccionado'),resumenPeriod==='all'?t('Todo el tiempo'):t('Últimos {days} días',{days:resumenPeriod}))+row(t('Ventas registradas'),money(period.salesInCents))+row(t('Coste de los productos vendidos'),money(period.salesInCents-period.netCents))+row(t('Tiempo asignado a estas ventas'),period.timeState==='incomplete'?t('Tiempo incompleto'):duration(period.attributedSeconds))+row(t('Resultado por hora'),period.avgHourlyCents===null?'—':money(period.avgHourlyCents)+'/h')+h('<p>La caja puede ser negativa porque ya pagaste productos o materiales que todavía no has vendido. Esta cifra por hora solo usa las ventas realizadas y no demuestra que todo el negocio sea rentable.</p>');
+    $('hourly-live-example').innerHTML=period.empty?h('<p>Registra una venta para ver aquí un ejemplo con tus datos.</p>'):row(t('Periodo seleccionado'),resumenPeriod==='all'?t('Todo el tiempo'):t('Últimos {days} días',{days:resumenPeriod}))+row(t('Ventas con tiempo de fabricación'),money(period.hourlyRevenueCents||0))+row(t('Coste de los productos vendidos'),money(period.hourlyCostCents||0))+row(t('Tiempo de fabricación asignado'),duration(period.attributedSeconds||0))+row(t('Resultado por hora'),period.avgHourlyCents===null?'—':money(period.avgHourlyCents)+'/h')+h('<p>Ayuda a comparar lo que dejan los productos por cada hora de fabricación. No mide la rentabilidad de todo el negocio.</p>');
   }
   function returnToHistory() {
     $('history-dialog').close(); detailRecord=null; switchView('cash');

@@ -42,7 +42,7 @@ Both collaborators and AI assistants MUST preserve every invariant below.
 6. **Known-zero vs. unrecorded time (`timeKnown`):**
    - Blank time defaults to `0` minutes with `timeKnown: true` (known zero).
    - Explicit `"No tengo registrado este tiempo"` stores `timeKnown: false` with `0` seconds.
-   - Any sale (or linked FIFO batch) with unknown time marks `timeComplete: false` and suppresses aggregate hourly return (`hourlyCents: null`) rather than inflating it. Do not change `productionSeconds + sellingSeconds` hourly math.
+   - Hourly return uses only allocated manufacturing seconds. Legacy sellingSeconds/timeKnown fields remain readable and validated but do not enter hourly calculations. Exclude resale and unknown/zero-production-time allocations from BOTH hourly earnings and seconds; preserve their full sales/cash totals. A partial average is time-weighted over eligible production allocations, using Core.saleTotals hourlyNetCents/hourlySeconds. Split receipts per product across FIFO allocations by unit quantities with exact-cent conservation. This supersedes the former production-plus-selling-time and incomplete-average suppression rule at Alexander’s explicit request on 3 December 2026.
 7. **Ordinary expenses vs. product-cost earnings:**
    - Rent, transport, and other `state.expenses` reduce recorded cash (`totals(state)`) and join period `Expenses` cash-flow bars, but NEVER enter `saleTotals` / `Earnings after product costs` / `Sales return per hour`. Summary earnings are **not** operating profit.
 8. **Backward compatibility:** Legacy `schemaVersion: 1` snapshots without `expenses`, `recurring`, `reference`, `status`, `costCents`, or `timeKnown` must validate cleanly and remain unmutated on read.
@@ -86,3 +86,15 @@ Both collaborators and AI assistants MUST preserve every invariant below.
 - **Collaboration & Git rules:**
   - `main` is the live GitHub Pages deployment — **never push directly to `main`**.
   - Branch from the latest `origin/main`, keep compatibility fixes and presentation changes cleanly separated in commits and PR descriptions, and wait for collaborator review before merging.
+
+
+## Local v2.28.7 corrections explicitly requested by Alexander (3 December 2026)
+
+- In Return/h, select Top 2 and Bottom 2 only from products with calculable hourly values. If there are at most four calculable products, show them all. Products with incomplete time or known-zero total duration appear only after View all, at the end, without rank numbers; label their time state explicitly. Sales/Revenue continue ranking every product. Superseded in local v2.29.3: use an eligible-production-only, time-weighted partial average; never include excluded receipts with an eligible-only denominator.
+- Purchase correction/removal and History use the same pure Core.purchaseHasDependentProduction helper. Older production using the material does not alone block a new purchase. Later active production and increases in older production consumption after the purchase remain protected. Revision timestamps provide a conservative safeguard for historical edits; do not remove that safeguard based solely on original batch.sequence. No stored records are rewritten on read.
+- Summary uses a framed bar-chart icon rather than a search magnifier. Other accepted Summary audit improvements, including rounding, performance colours and expandable comparison, remain in place. These changes are local and have not yet been published or evaluated with participants.
+
+
+## Local v2.29.3 — production-only hourly model (3 December 2026)
+
+Alexander explicitly requested removal of selling-time capture, manufacturing-only per-product/overall hourly math, and a usable partial average. Resale-only products remain in Sales/Revenue but are absent from Return/h. Unknown/zero-time manufactured products can still be viewed, unranked, through View all. Historical selling fields are preserved, not migrated away. Home omits the eyebrow/redundant intro, offline storage status follows the summary cards, dialogs inherit the header language, and two-column chooser arrows must not receive the Home text-column flex rule. Do not implement the future Margin metric as part of this change. Local changes require the usual checks and changelog; no automatic publication.

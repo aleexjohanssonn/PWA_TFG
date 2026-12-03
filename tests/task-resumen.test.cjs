@@ -399,12 +399,12 @@ test('Scenario 3 (Cold start): Core.empty() produces clean empty states with zer
   assert.equal(m.card4.empty, true);
 });
 
-test('Scenario 4 (Day-3 sparse + timeKnown:false): <7d fallback, calm incomplete time, one_more Card 3', () => {
+test('Scenario 4 (Day-3 sparse + timeKnown:false): <7d fallback and partial production average', () => {
   const { state } = buildScenario4();
   const m = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
   assertNoInvalidNumbers(m);
 
-  assert.equal(m.card1.code, 'P4_INCOMPLETE_TIME_OK');
+  assert.equal(m.card1.code, 'P4_TOP_PRODUCT');
   assert.equal(m.card1.tone, 'green');
 
   assert.equal(m.card4.showCashFooter, false);
@@ -422,13 +422,9 @@ test('Scenario 4 (Day-3 sparse + timeKnown:false): <7d fallback, calm incomplete
 
   assert.equal(m.card2.netCents, 3810);
   assert.equal(m.card2.salesInCents, 5997);
-  assert.equal(m.card2.attributedSeconds, 7200);
-  assert.equal(m.card2.timeState, 'incomplete');
-  assert.equal(m.card2.incompleteCount, 1);
-  assert.equal(m.card2.avgHourlyCents, null);
+  assert.equal(m.card2.attributedSeconds,7200);assert.equal(m.card2.timeState,'partial');assert.equal(m.card2.incompleteCount,1);assert.equal(m.card2.avgHourlyCents,1270);
 
-  assert.equal(m.card3.empty, true);
-  assert.equal(m.card3.reason, 'one_more');
+  assert.equal(m.card3.empty,true);assert.equal(m.card3.allRows[0].hourlyCents,1270);
 });
 
 test('Edge (a): all sales blank time (seconds===0, timeKnown===true) -> timeState zero_recorded', () => {
@@ -444,7 +440,7 @@ test('Edge (a): all sales blank time (seconds===0, timeKnown===true) -> timeStat
   assert.equal(m.card1.code, 'P4_ZERO_TIME_OK');
 });
 
-test('Edge (b): 1 of 3 products timeKnown:false -> Card 3 hides hairline, neutral blue bars, no busyWork', () => {
+test('Edge (b): 1 of 3 products timeKnown:false -> time-weighted partial average and eligible comparison', () => {
   const r = createRunner();
   const p1 = r.run('product', { name: 'Alpha' }, 3);
   const p2 = r.run('product', { name: 'Beta' }, 3);
@@ -457,20 +453,18 @@ test('Edge (b): 1 of 3 products timeKnown:false -> Card 3 hides hairline, neutra
   r.run('sell', { productId: p3.id, qty: 1, payment: 20, minutes: 0, timeKnown: true }, 1);
 
   const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
-  assert.equal(m.card2.timeState, 'incomplete');
-  assert.equal(m.card2.avgHourlyCents, null);
-  assert.equal(m.card3.showHairline, false);
-  assert.equal(m.card3.hairlinePct, null);
+  assert.equal(m.card2.timeState, 'partial');
+  assert.equal(m.card2.avgHourlyCents,1313);assert.equal(m.card3.showHairline,true);assert.equal(m.card3.hairlinePct,9);
 
   const alpha = m.card3.top3.find(x => x.name === 'Alpha');
   const beta = m.card3.top3.find(x => x.name === 'Beta');
   const gamma = m.card3.top3.find(x => x.name === 'Gamma');
-  assert.equal(alpha.payBarTone, 'avg');
-  assert.equal(beta.payBarTone, 'avg');
+  assert.equal(alpha.payBarTone,'green');
+  assert.equal(beta.payBarTone,'red');
   assert.equal(gamma.hourlyCents, null);
   assert.equal(gamma.barPct, 0);
   assert.equal(gamma.payBarTone, 'neutral');
-  assert.ok(m.card3.top3.every(x => x.busyWork === false));
+  assert.equal(beta.busyWork,true);
 });
 
 test('Edge (c): loss sale (netCents < 0) triggers P1_LOSS_SALE and clamps Card 3 barPct to 0%', () => {
@@ -623,9 +617,7 @@ test('HTML smoke (Scenarios 2, 3, 4 & blank zero time): P3_COST_SHIFT, cold star
   // Scenario 4: Calm blue .alerta-info + Go to History button
   const m4 = Resumen.computeResumenModel(buildScenario4().state, Core, { periodDays: 7, nowMs: REF_NOW_MS });
   const h4En = Resumen.renderResumenHTML(m4, I18n);
-  assert.ok(h4En.includes('alerta-info resumen-info-box'));
-  assert.ok(h4En.includes('data-resumen-nav="cash"') && h4En.includes('Go to History'));
-  assert.ok(h4En.includes('Time is missing in 1 of 3 sales.'));
+  assert.ok(h4En.includes('Only production with recorded time above zero is included.'));assert.ok(!h4En.includes('is hidden until'));assert.equal(m4.card2.avgHourlyCents,1270);
   assert.ok(!/\{\w+\}/.test(h4En));
 
   // Blank zero time (zero_recorded) shows No recorded duration (not Incomplete time)
@@ -684,7 +676,7 @@ test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no di
     I18n.setLanguage('en', memStore);
     const en = Resumen.renderResumenHTML(m, I18n);
     assert.ok(!en.includes('data-resumen-expand'), `${n} products must not render expand divider`);
-    assert.ok(en.includes('All products by sales return per hour'));
+    assert.ok(en.includes('All products by return per production hour'));
     for (let k = 1; k <= n; k++) assert.ok(en.includes(`#${k} `), `${n} products must render #${k}`);
   }
 
@@ -696,13 +688,13 @@ test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no di
   assert.equal(m5.card3.top3.length, 3, 'top3 preserved for backwards compatibility');
   I18n.setLanguage('en', memStore);
   const en5 = Resumen.renderResumenHTML(m5, I18n);
-  assert.ok(en5.includes('Show 1 more product') && en5.includes('aria-expanded="false"') && en5.includes('aria-controls="resumen-p-list"'));
-  assert.ok(en5.includes('Top 2 and bottom 2 by sales return per hour'));
+  assert.ok(en5.includes('View all 5 products') && en5.includes('aria-expanded="false"') && en5.includes('aria-controls="resumen-p-list"'));
+  assert.ok(en5.includes('Top 2 and bottom 2 by return per production hour'));
   assert.ok(en5.includes('#1 ') && en5.includes('#2 ') && !en5.includes('#3 ') && en5.includes('#4 ') && en5.includes('#5 '));
   I18n.setLanguage('es', memStore);
   const es5 = Resumen.renderResumenHTML(m5, I18n);
-  assert.ok(es5.includes('Ver 1 producto más'));
-  assert.ok(es5.includes('2 mejores y 2 menores según rendimiento de ventas por hora'));
+  assert.ok(es5.includes('Ver los 5 productos'));
+  assert.ok(es5.includes('2 mejores y 2 menores según rendimiento por hora de fabricación'));
 
   // 7 products: collapsed (#1,#2 -> Show 3 more products -> #6,#7) vs expanded (#1..#7 + Show less)
   const st7 = buildNProducts(7);
@@ -728,19 +720,19 @@ test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no di
   I18n.setLanguage('en', memStore);
   const en7Col = Resumen.renderResumenHTML(m7Col, I18n);
   const en7Exp = Resumen.renderResumenHTML(m7Exp, I18n);
-  assert.ok(en7Col.includes('Show 3 more products') && en7Col.includes('aria-expanded="false"'));
+  assert.ok(en7Col.includes('View all 7 products') && en7Col.includes('aria-expanded="false"'));
   assert.ok(en7Col.includes('#1 ') && en7Col.includes('#2 ') && en7Col.includes('#6 ') && en7Col.includes('#7 '));
   assert.ok(!en7Col.includes('#3 ') && !en7Col.includes('#4 ') && !en7Col.includes('#5 '));
   assert.ok(en7Col.includes('Many hours'), 'Bottom busy-work badge must be visible while collapsed');
   assert.ok(en7Exp.includes('Show less') && en7Exp.includes('aria-expanded="true"'));
-  assert.ok(en7Exp.includes('All products by sales return per hour'));
+  assert.ok(en7Exp.includes('All products by return per production hour'));
   for (let k = 1; k <= 7; k++) assert.ok(en7Exp.includes(`#${k} `), `Expanded 7-product list must render #${k}`);
 
   I18n.setLanguage('es', memStore);
   const es7Col = Resumen.renderResumenHTML(m7Col, I18n);
   const es7Exp = Resumen.renderResumenHTML(m7Exp, I18n);
-  assert.ok(es7Col.includes('Ver 3 productos más') && es7Col.includes('Muchas horas'));
-  assert.ok(es7Exp.includes('Ver menos') && es7Exp.includes('Todos los productos según rendimiento de ventas por hora'));
+  assert.ok(es7Col.includes('Ver los 7 productos') && es7Col.includes('Muchas horas'));
+  assert.ok(es7Exp.includes('Ver menos') && es7Exp.includes('Todos los productos según rendimiento por hora de fabricación'));
 
   // Also verify units & revenue subtitles in EN & ES
   for (const [metric, colEn, allEn] of [
