@@ -12,7 +12,9 @@
     attention: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.8M8 11.2v.4"/>'),
     ok: svg('<circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2L7.1 10.1L11 6"/>'),
     info: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.4"/>'),
-    clock: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>')
+    clock: svg('<circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.5"/>'),
+    chevDown: svg('<path d="M4 6l4 4 4-4"/>'),
+    chevUp: svg('<path d="M4 10l4-4 4 4"/>')
   };
   const ESC = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
   const escapeHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ESC[c]);
@@ -50,6 +52,7 @@
   function computeResumenModel(state, Core, opts) {
     const o = opts || {}, periodDays = o.periodDays === 'all' ? 'all' : o.periodDays === 30 ? 30 : 7;
     const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
+    const expanded = o.expanded === true;
     const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
     const toLocalDay = typeof Core.localDate === 'function'
       ? d => Core.localDate(d)
@@ -126,7 +129,7 @@
       return {empty:false, windowDays:days, status, netCents, priorNetCents, deltaPct, salesInCents, purchaseOutCents, otherExpensesCents, expenseOutCents, attributedSeconds, incompleteCount, salesCount:curSales.length, cashChangeCents:salesInCents-expenseOutCents, timeState, avgHourlyCents, hasLossSale, lossProductName, readyUnitsTotal, salesBarPct:Math.round((salesInCents / maxFlow) * 100), purchaseBarPct:Math.round((purchaseOutCents / maxFlow) * 100), expenseBarPct:Math.round((expenseOutCents / maxFlow) * 100), curSales};
     }
 
-    function ranking(curSales, avg, mtr) {
+    function ranking(curSales, avg, mtr, isExpanded) {
       const acc = new Map();
       for (const s of curSales) for (const l of Core.saleLineTotals(s, state)) {
         let r = acc.get(l.productId);
@@ -134,11 +137,11 @@
         r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.netCents += l.netCents; r.seconds += l.seconds;
         if (!l.timeComplete) r.incomplete = true;
       }
-      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, top3:[], allRows});
+      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, expanded:false, hiddenCount:0, topRows:[], bottomRows:[], visibleRows:[], top3:[], allRows});
       if (!acc.size) return emptyRank('none', []);
       const rows = [...acc.values()].map(r => {
         const finishedStock = Core.stock(state, r.productId), timeState = r.incomplete ? 'incomplete' : r.seconds ? 'complete' : 'zero_recorded';
-        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'avg', payBarColor:null, busyWork:false, barPct:0, isNegative:false};
+        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:timeState === 'complete' ? Math.round((r.netCents * 3600) / r.seconds) : null, payBarTone:'avg', payBarColor:null, busyWork:false, rank:0, barPct:0, isNegative:false};
       });
       if (rows.length === 1) return emptyRank('one_more', rows);
       const medSec = median(rows.map(r => r.seconds)), hasAvg = avg !== null && avg > 0;
@@ -158,15 +161,21 @@
         else if (mtr === 'revenue' && b.revenueCents !== a.revenueCents) return b.revenueCents - a.revenueCents;
         return a.name.localeCompare(b.name);
       });
-      const top3 = rows.slice(0, 3), showHairline = mtr === 'hourly' && hasAvg;
-      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...top3.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...top3.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
+      rows.forEach((r, idx) => { r.rank = idx + 1; });
+      const showHairline = mtr === 'hourly' && hasAvg;
+      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...rows.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...rows.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
       const hairlinePct = showHairline ? Math.min(100, Math.round((avg / maxVal) * 100)) : null;
-      for (const r of top3) {
+      for (const r of rows) {
         const val = mtr === 'hourly' ? r.hourlyCents : mtr === 'units' ? r.unitsSold : r.revenueCents;
         r.barPct = val === null ? 0 : Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
         r.isNegative = mtr === 'hourly' && r.hourlyCents !== null && r.netCents <= 0;
       }
-      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, top3, allRows:rows};
+      const top3 = rows.slice(0, 3), collapsible = rows.length > 4, exp = collapsible && !!isExpanded;
+      const hiddenCount = collapsible && !exp ? rows.length - 4 : 0;
+      const topRows = collapsible && !exp ? rows.slice(0, 2) : rows;
+      const bottomRows = collapsible && !exp ? rows.slice(-2) : [];
+      const visibleRows = collapsible && !exp ? [...topRows, ...bottomRows] : rows;
+      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, expanded:exp, hiddenCount, topRows, bottomRows, visibleRows, top3, allRows:rows};
     }
 
     function actions() {
@@ -288,12 +297,12 @@
     }
 
     const w2 = earnings(7), a2 = periodDays === 7 ? w2 : earnings(periodDays);
-    const w3 = ranking(w2.curSales, w2.empty ? null : w2.avgHourlyCents, 'hourly');
-    const a3 = periodDays === 7 && metric === 'hourly' ? w3 : ranking(a2.curSales, a2.empty ? null : a2.avgHourlyCents, metric);
+    const w3 = ranking(w2.curSales, w2.empty ? null : w2.avgHourlyCents, 'hourly', false);
+    const a3 = periodDays === 7 && metric === 'hourly' && !expanded ? w3 : ranking(a2.curSales, a2.empty ? null : a2.avgHourlyCents, metric, expanded);
     const card4 = actions(), card1 = coach(w2, w3, card4);
     const {curSales: _s, ...card2} = a2;
     const includesResale = batches.some(e => e.row.source === 'resale');
-    return {periodDays, metric, incomingCents, outgoingCents, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
+    return {periodDays, metric, expanded:a3.expanded, incomingCents, outgoingCents, cashCents, readyUnitsTotal, tiedUpFinishedCostCents, includesResale, card1, card2, card3:a3, card4};
   }
 
   const BADGE = {red:['badge-agotado',ICONS.urgent], amber:['badge-alerta',ICONS.attention], green:['badge-ok',ICONS.ok], info:['resumen-badge-info',ICONS.info], clock:['badge-agotado',ICONS.clock]};
@@ -318,7 +327,8 @@
     P4_ZERO_TIME_OK: ['Tus ventas recientes son positivas, sin tiempo registrado.', 'Próximo paso: Registra el tiempo si quieres comparar tu rendimiento por hora.'],
     P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo en Historial para ver tu rendimiento de ventas por hora.']
   };
-  const C3_SUB = {hourly:'Top 3 según rendimiento de ventas por hora', units:'Top 3 según unidades vendidas', revenue:'Top 3 según ingresos totales'};
+  const C3_SUB_SPLIT = {hourly:'2 mejores y 2 menores según rendimiento de ventas por hora', units:'2 mejores y 2 menores según unidades vendidas', revenue:'2 mejores y 2 menores según ingresos totales'};
+  const C3_SUB_ALL = {hourly:'Todos los productos según rendimiento de ventas por hora', units:'Todos los productos según unidades vendidas', revenue:'Todos los productos según ingresos totales'};
 
   function renderResumenHTML(model, I18n, opts) {
     const o = opts || {}, requestedPeriod = o.periodDays ?? model.periodDays, period = requestedPeriod === 'all' ? 'all' : requestedPeriod === 30 ? 30 : 7;
@@ -396,9 +406,14 @@
     } else body2 += `<p class="resumen-footnote">${tx('Sin ventas en este periodo. Registra una venta para ver tus ganancias.')}</p>`;
     const html2 = card('resumen-c2', 'Caja y ventas', '', body2);
 
-    // Card 3: Product comparison (no High/Normal/Low pay pills)
+    // Card 3: Product comparison (Top 2 + Bottom 2 with expandable middle gap when > 4 products)
     const c3 = model.card3;
-    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(C3_SUB[metric] || C3_SUB.hourly)}</p>`;
+    const allRows3 = c3.allRows || c3.top3 || [];
+    const collapsible3 = !c3.empty && allRows3.length > 4;
+    const expanded3 = collapsible3 && (o.expanded !== undefined ? !!o.expanded : !!c3.expanded);
+    const hiddenCount3 = collapsible3 && !expanded3 ? allRows3.length - 4 : 0;
+    const subMap3 = collapsible3 && !expanded3 ? C3_SUB_SPLIT : C3_SUB_ALL;
+    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(subMap3[metric] || subMap3.hourly)}</p>`;
     let body3 = '';
     if (c3.empty) {
       body3 = `<p class="item-sub">${tx(c3.reason === 'one_more' ? 'Vende 1 producto distinto más en este periodo para compararlos.' : 'Vende al menos 2 productos distintos para ver cuál rinde mejor.')}</p>`;
@@ -406,14 +421,25 @@
       const clampPct = c3.hairlinePct !== null ? Math.max(16, Math.min(84, c3.hairlinePct)) : 50;
       const line = c3.showHairline ? `<span class="resumen-hairline" style="left:${c3.hairlinePct}%" aria-hidden="true"></span>` : '';
       const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span><span class="resumen-avg-stem" style="left:${c3.hairlinePct}%" aria-hidden="true"></span></div>` : '';
-      body3 = `${avgPill}<ol class="resumen-list resumen-p-list">${c3.top3.map((r, i) => {
+      const renderRow3 = (r, i) => {
+        const rank = r.rank || (i + 1);
         const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Sin duración registrada'))
           : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);
         const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:r.unitsSold, hours:formatHours(r.seconds)});
         const stTag = r.finishedStock <= 0 ? bdg('red', tx('Sin stock')) : bdg(r.stockTone, tx('{qty} listos', {qty:r.finishedStock}));
         const barStyle = `width:${r.barPct}%${metric === 'hourly' && r.payBarColor ? `;background:${r.payBarColor}` : ''}`;
-        return `<li class="resumen-p-row"><div class="resumen-p-top"><span class="item-nombre">#${i + 1} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
-      }).join('')}</ol>`;
+        return `<li class="resumen-p-row" data-rank="${rank}" tabindex="-1"><div class="resumen-p-top"><span class="item-nombre">#${rank} ${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
+      };
+      let listHtml3 = '';
+      if (collapsible3 && !expanded3) {
+        const gapLbl = hiddenCount3 === 1 ? tx('Ver 1 producto más') : tx('Ver {count} productos más', {count:hiddenCount3});
+        const gapBtn = `<li class="resumen-p-gap"><button type="button" class="resumen-expand-btn" data-resumen-expand aria-expanded="false" aria-controls="resumen-p-list"><span class="resumen-expand-pill"><span>${gapLbl}</span>${ICONS.chevDown}</span></button></li>`;
+        listHtml3 = allRows3.slice(0, 2).map(renderRow3).join('') + gapBtn + allRows3.slice(-2).map(renderRow3).join('');
+      } else {
+        const collapseBtn = collapsible3 ? `<li class="resumen-p-gap"><button type="button" class="resumen-expand-btn" data-resumen-expand aria-expanded="true" aria-controls="resumen-p-list"><span class="resumen-expand-pill"><span>${tx('Ver menos')}</span>${ICONS.chevUp}</span></button></li>` : '';
+        listHtml3 = allRows3.map(renderRow3).join('') + collapseBtn;
+      }
+      body3 = `${avgPill}<ol id="resumen-p-list" class="resumen-list resumen-p-list">${listHtml3}</ol>`;
     }
     const html3 = `<section class="card resumen-card resumen-c3"><h2 class="card-titulo">${tx('Comparación de productos')}</h2>${seg3}${body3}</section>`;
 

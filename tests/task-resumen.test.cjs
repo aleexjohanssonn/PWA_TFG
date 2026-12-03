@@ -655,3 +655,103 @@ test('HTML smoke (XSS & untranslated user names + negative money): escapes HTML 
   assert.ok(html.includes('Ventas &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;'), 'User product name must stay untranslated and escaped');
   assert.ok(html.includes('-$94.00') && !html.includes('$-'), 'Negative money must render minus before $');
 });
+
+test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no divider; 5 shows singular; 7 shows plural + bottom busyWork + identical hairline collapsed vs expanded', () => {
+  function buildNProducts(n) {
+    const r = createRunner();
+    for (let i = 0; i < n; i++) {
+      const p = r.run('product', { name: `Product ${i + 1}` }, 5);
+      // Higher index = lower hourly pay and more units/hours so bottom rows get busyWork
+      const prodMin = 60 + i * 30;
+      const qtySold = i >= n - 2 ? 4 : 2;
+      const payment = Math.max(12, 120 - i * 16);
+      r.run('produce', { productId: p.id, qty: 10, minutes: prodMin * 5, timeKnown: true, materials: [], noMaterials: true }, 4);
+      r.run('sell', { productId: p.id, qty: qtySold, payment, minutes: 0, timeKnown: true }, 1);
+    }
+    return r.state;
+  }
+
+  // 2, 3, and 4 products: all shown directly, no gap divider, subtitle = All products
+  for (const n of [2, 3, 4]) {
+    const st = buildNProducts(n);
+    const m = Resumen.computeResumenModel(st, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+    assert.equal(m.card3.allRows.length, n);
+    assert.equal(m.card3.visibleRows.length, n);
+    assert.equal(m.card3.hiddenCount, 0);
+    assert.equal(m.card3.expanded, false);
+    assert.deepEqual(m.card3.allRows.map(x => x.rank), Array.from({ length: n }, (_, k) => k + 1));
+    assert.ok(m.card3.allRows.every(x => x.barPct > 0), `All ${n} rows must have computed barPct`);
+    I18n.setLanguage('en', memStore);
+    const en = Resumen.renderResumenHTML(m, I18n);
+    assert.ok(!en.includes('data-resumen-expand'), `${n} products must not render expand divider`);
+    assert.ok(en.includes('All products by sales return per hour'));
+    for (let k = 1; k <= n; k++) assert.ok(en.includes(`#${k} `), `${n} products must render #${k}`);
+  }
+
+  // 5 products: singular "Show 1 more product" / "Ver 1 producto más", ranks #1,#2,#4,#5
+  const st5 = buildNProducts(5);
+  const m5 = Resumen.computeResumenModel(st5, Core, { periodDays: 7, metric: 'hourly', nowMs: REF_NOW_MS });
+  assert.equal(m5.card3.hiddenCount, 1);
+  assert.deepEqual(m5.card3.visibleRows.map(x => x.rank), [1, 2, 4, 5]);
+  assert.equal(m5.card3.top3.length, 3, 'top3 preserved for backwards compatibility');
+  I18n.setLanguage('en', memStore);
+  const en5 = Resumen.renderResumenHTML(m5, I18n);
+  assert.ok(en5.includes('Show 1 more product') && en5.includes('aria-expanded="false"') && en5.includes('aria-controls="resumen-p-list"'));
+  assert.ok(en5.includes('Top 2 and bottom 2 by sales return per hour'));
+  assert.ok(en5.includes('#1 ') && en5.includes('#2 ') && !en5.includes('#3 ') && en5.includes('#4 ') && en5.includes('#5 '));
+  I18n.setLanguage('es', memStore);
+  const es5 = Resumen.renderResumenHTML(m5, I18n);
+  assert.ok(es5.includes('Ver 1 producto más'));
+  assert.ok(es5.includes('2 mejores y 2 menores según rendimiento de ventas por hora'));
+
+  // 7 products: collapsed (#1,#2 -> Show 3 more products -> #6,#7) vs expanded (#1..#7 + Show less)
+  const st7 = buildNProducts(7);
+  const m7Col = Resumen.computeResumenModel(st7, Core, { periodDays: 7, metric: 'hourly', expanded: false, nowMs: REF_NOW_MS });
+  const m7Exp = Resumen.computeResumenModel(st7, Core, { periodDays: 7, metric: 'hourly', expanded: true, nowMs: REF_NOW_MS });
+  assert.equal(m7Col.card3.allRows.length, 7);
+  assert.equal(m7Col.card3.hiddenCount, 3);
+  assert.equal(m7Col.card3.expanded, false);
+  assert.deepEqual(m7Col.card3.topRows.map(x => x.rank), [1, 2]);
+  assert.deepEqual(m7Col.card3.bottomRows.map(x => x.rank), [6, 7]);
+  assert.deepEqual(m7Col.card3.visibleRows.map(x => x.rank), [1, 2, 6, 7]);
+  assert.equal(m7Exp.card3.expanded, true);
+  assert.equal(m7Exp.card3.hiddenCount, 0);
+  assert.deepEqual(m7Exp.card3.visibleRows.map(x => x.rank), [1, 2, 3, 4, 5, 6, 7]);
+  // Bar scale & Avg hairline must be 100% identical collapsed vs expanded
+  assert.equal(m7Col.card3.hairlinePct, m7Exp.card3.hairlinePct);
+  assert.deepEqual(m7Col.card3.allRows.map(x => x.barPct), m7Exp.card3.allRows.map(x => x.barPct));
+  // Bottom rows (#6, #7) have real barPct, hourlyBarColor, and busyWork surfaced while collapsed
+  const row7 = m7Col.card3.allRows[6];
+  assert.ok(row7.barPct > 0 && row7.payBarColor && row7.payBarColor.startsWith('hsl('));
+  assert.equal(row7.busyWork, true);
+
+  I18n.setLanguage('en', memStore);
+  const en7Col = Resumen.renderResumenHTML(m7Col, I18n);
+  const en7Exp = Resumen.renderResumenHTML(m7Exp, I18n);
+  assert.ok(en7Col.includes('Show 3 more products') && en7Col.includes('aria-expanded="false"'));
+  assert.ok(en7Col.includes('#1 ') && en7Col.includes('#2 ') && en7Col.includes('#6 ') && en7Col.includes('#7 '));
+  assert.ok(!en7Col.includes('#3 ') && !en7Col.includes('#4 ') && !en7Col.includes('#5 '));
+  assert.ok(en7Col.includes('Many hours'), 'Bottom busy-work badge must be visible while collapsed');
+  assert.ok(en7Exp.includes('Show less') && en7Exp.includes('aria-expanded="true"'));
+  assert.ok(en7Exp.includes('All products by sales return per hour'));
+  for (let k = 1; k <= 7; k++) assert.ok(en7Exp.includes(`#${k} `), `Expanded 7-product list must render #${k}`);
+
+  I18n.setLanguage('es', memStore);
+  const es7Col = Resumen.renderResumenHTML(m7Col, I18n);
+  const es7Exp = Resumen.renderResumenHTML(m7Exp, I18n);
+  assert.ok(es7Col.includes('Ver 3 productos más') && es7Col.includes('Muchas horas'));
+  assert.ok(es7Exp.includes('Ver menos') && es7Exp.includes('Todos los productos según rendimiento de ventas por hora'));
+
+  // Also verify units & revenue subtitles in EN & ES
+  for (const [metric, colEn, allEn] of [
+    ['units', 'Top 2 and bottom 2 by units sold', 'All products by units sold'],
+    ['revenue', 'Top 2 and bottom 2 by total revenue', 'All products by total revenue']
+  ]) {
+    I18n.setLanguage('en', memStore);
+    const mc = Resumen.computeResumenModel(st7, Core, { periodDays: 7, metric, expanded: false, nowMs: REF_NOW_MS });
+    const me = Resumen.computeResumenModel(st7, Core, { periodDays: 7, metric, expanded: true, nowMs: REF_NOW_MS });
+    assert.ok(Resumen.renderResumenHTML(mc, I18n).includes(colEn));
+    assert.ok(Resumen.renderResumenHTML(me, I18n).includes(allEn));
+    assert.ok(mc.card3.allRows.every(x => x.barPct > 0), `All 7 rows have barPct under metric=${metric}`);
+  }
+});

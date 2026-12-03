@@ -24,7 +24,7 @@
   const duration = seconds => { const h=Math.floor(seconds/3600), m=Math.floor(seconds%3600/60), rest=seconds%60; return [h?h+' h':'',m?m+' min':'',rest?rest+' s':''].filter(Boolean).join(' ') || '0 min'; };
   const date = iso => new Date(iso).toLocaleString(I18n.language, {year:'numeric', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
   let state = Core.empty(), snapshot = null, blocked = false, activeView = 'home', busy = false, productReturn = null, pendingCancel = null, editing = null, pendingEdit = null, toastTimer;
-  let resumenPeriod = 'all', resumenMetric = 'hourly';
+  let resumenPeriod = 'all', resumenMetric = 'hourly', resumenExpanded = false;
   const cleanForms = new Map();
   let returnToMonthly=false, monthlyReturnDraft=null;
   let cartPickerRequested=false, historyMonth="", historyLimit=5, extraMode=null, extraEditing=null, extraDue=null, pendingAction=null;
@@ -55,8 +55,8 @@
   }
   function renderSummary(force = false) {
     if (activeView !== 'summary' || !Resumen) return;
-    const model = Resumen.computeResumenModel(state, Core, {periodDays:resumenPeriod, metric:resumenMetric});
-    $('resumen-root').innerHTML = Resumen.renderResumenHTML(model, I18n, {periodDays:resumenPeriod, metric:resumenMetric});
+    const model = Resumen.computeResumenModel(state, Core, {periodDays:resumenPeriod, metric:resumenMetric, expanded:resumenExpanded});
+    $('resumen-root').innerHTML = Resumen.renderResumenHTML(model, I18n, {periodDays:resumenPeriod, metric:resumenMetric, expanded:resumenExpanded});
   }
   function switchView(view) {
     if (!['home','inventory','production','purchase','cash','summary'].includes(view)) return;
@@ -712,8 +712,9 @@
   $('resumen-root').addEventListener('click',event=>{
     const btn=event.target.closest('button'); if (!btn) return;
     if (btn.hasAttribute('data-resumen-help')) {renderHourlyExample();$('hourly-help-dialog').showModal();}
-    else if (btn.dataset.resumenPeriod) { resumenPeriod=btn.dataset.resumenPeriod==='all'?'all':Number(btn.dataset.resumenPeriod)===30?30:7; renderSummary(true);$('resumen-root').querySelector('[data-resumen-period="'+resumenPeriod+'"]').focus({preventScroll:true}); }
-    else if (btn.dataset.resumenMetric) { resumenMetric=btn.dataset.resumenMetric; renderSummary(true);$('resumen-root').querySelector('[data-resumen-metric="'+resumenMetric+'"]').focus({preventScroll:true}); }
+    else if (btn.dataset.resumenPeriod) { resumenPeriod=btn.dataset.resumenPeriod==='all'?'all':Number(btn.dataset.resumenPeriod)===30?30:7; resumenExpanded=false; renderSummary(true);$('resumen-root').querySelector('[data-resumen-period="'+resumenPeriod+'"]').focus({preventScroll:true}); }
+    else if (btn.dataset.resumenMetric) { resumenMetric=btn.dataset.resumenMetric; resumenExpanded=false; renderSummary(true);$('resumen-root').querySelector('[data-resumen-metric="'+resumenMetric+'"]').focus({preventScroll:true}); }
+    else if (btn.hasAttribute('data-resumen-expand')) { resumenExpanded=!resumenExpanded; renderSummary(true); const target=resumenExpanded?($('resumen-root').querySelector('[data-rank="3"]')||$('resumen-root').querySelector('[data-resumen-expand]')):$('resumen-root').querySelector('[data-resumen-expand]'); target?.focus({preventScroll:true}); }
     else if (btn.dataset.resumenNav) guard([activeForm()],()=>switchView(btn.dataset.resumenNav));
   });
   syncStickyOffset();
