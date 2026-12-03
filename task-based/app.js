@@ -21,7 +21,7 @@
   let state = Core.empty(), snapshot = null, blocked = false, activeView = 'home', busy = false, productReturn = null, pendingCancel = null, editing = null, pendingEdit = null, toastTimer;
   let resumenPeriod = 'all', resumenMetric = 'hourly', resumenExpanded = false;
   const cleanForms = new Map();
-  let returnToMonthly=false, monthlyReturnDraft=null;
+  let returnToMonthly=false;
   let cartPickerRequested=false, historyMonth="", historyLimit=5, extraMode=null, extraEditing=null, extraDue=null, pendingAction=null;
   let discardAction=null, purchaseChoice='', productionChoice='', productionSource=null, discardMessageKey='Puedes seguir editando o descartar estos cambios para continuar.';
   function records(kind) { return kind === 'batch' ? state.batches : kind === 'purchase' ? state.purchases : kind === 'expense' ? (state.expenses||[]) : state.sales; }
@@ -466,7 +466,6 @@
 
 
   function updateStorageHelp(){const unreadable=blocked&&!!storageIssue?.error;$('data-recovery-warning').hidden=!unreadable;$('backup-export').textContent=t(unreadable?'Descargar registros originales':'Descargar copia de seguridad');}
-  function openDuePayments() {const details=$('monthly-due-details');if(details){details.open=true;details.querySelector('summary').focus();details.scrollIntoView({block:'nearest'});}}
   function updatePurchaseImpact() {
     $('purchase-material-choice').hidden=editing?.kind==='purchase'||state.materials.length===0;
     $('purchase-first-material').hidden=state.materials.length>0||editing?.kind==='purchase';
@@ -486,7 +485,6 @@
     guard([activeForm()],()=>{
       returnToMonthly=mode==='recurring'&&$('recurring-dialog').open;if(returnToMonthly)$('recurring-dialog').close();
       extraMode=mode;extraEditing=existing;extraDue=due;$('extra-form').reset();$('extra-error').textContent='';
-      $('manage-monthly').hidden=returnToMonthly;
       $('extra-frequency-field').hidden=mode==='resale'||!!existing||!!due;$('extra-frequency').value=mode==='recurring'?'monthly':'once';
       renderExtraProductOptions(existing?.productId||'');$('extra-product').disabled=!!existing;$('extra-new-product').hidden=!!existing;
       $('extra-product-field').hidden=mode!=='resale';$('extra-qty-field').hidden=mode!=='resale';$('extra-reference-field').hidden=mode!=='resale';$('extra-name-field').hidden=mode==='resale';$('extra-date-field').hidden=mode==='resale';
@@ -504,9 +502,9 @@
   }
   function confirmAction(command,input,content,done=null) {pendingAction={command,input,snapshot,done};updateActionLabels();$('action-content').innerHTML=content;$('action-error').textContent='';$('action-form').querySelector('[type=submit]').disabled=command==='restore'?false:blocked;$('action-dialog').showModal();$('action-title').tabIndex=-1;$('action-title').focus();}
   function renderExtras() {
-    const due=Core.dueExpenses(state);$('home-due').innerHTML=due.length?html`<button type="button" class="btn btn-borde" data-view="cash">${t('Pagos mensuales por confirmar')}: ${due.length} →</button>`:'';const rules=(state.recurring||[]).filter(r=>!r.cancelled);
+    const due=Core.dueExpenses(state);const rules=(state.recurring||[]).filter(r=>!r.cancelled);
     const dueOpen=$('monthly-due-details')?.open;
-    $('recurring-due').innerHTML=due.length?html`<details class="card due-card" id="monthly-due-details" ${dueOpen?'open':''}><summary>${t('Pagos mensuales por confirmar')}: ${due.length}</summary><p class="hint">No se han restado de la caja. Confirma solo los pagos realizados.</p>`+due.slice(0,12).map(d=>row(d.name+' · '+d.dueDate,money(d.paymentCents))+html`<button type="button" class="btn-editar" data-pay-due="${escape(d.ruleId)}" data-due-date="${d.dueDate}">Registrar pago</button> <button type="button" class="btn-editar" data-skip-due="${escape(d.ruleId)}" data-due-date="${d.dueDate}">Omitir este mes</button>`).join('')+(due.length>12?h('<p>Se muestran los 12 vencimientos más antiguos. Al resolverlos aparecerán los siguientes.</p>'):'')+h('</details>'):'';
+    $('home-due').innerHTML=due.length?html`<details class="card due-card" id="monthly-due-details" ${dueOpen?'open':''}><summary>${t('Pagos mensuales por confirmar')}: ${due.length}</summary><p class="hint">No se han restado de la caja. Confirma solo los pagos realizados.</p>`+due.slice(0,12).map(d=>row(d.name+' · '+d.dueDate,money(d.paymentCents))+html`<div class="item-acciones"><button type="button" class="btn-editar" data-pay-due="${escape(d.ruleId)}" data-due-date="${d.dueDate}">Registrar pago</button><button type="button" class="btn-editar" data-skip-due="${escape(d.ruleId)}" data-due-date="${d.dueDate}">Omitir este mes</button></div>`).join('')+(due.length>12?h('<p>Se muestran los 12 vencimientos más antiguos. Al resolverlos aparecerán los siguientes.</p>'):'')+h('</details>'):'';
     $('recurring-list').innerHTML=rules.map(r=>h('<article class="item">')+row(r.name,money(r.paymentCents))+row(t('Primer vencimiento'),r.startDate)+html`<button type="button" class="btn-peligro" data-stop-rule="${escape(r.id)}">Dejar de repetir</button></article>`).join('')||h('<p class="hint">No hay gastos mensuales activos.</p>');
     const orders=state.purchases.filter(p=>!p.cancelled&&(p.status==='pending'||p.paymentCents===0)),ordersOpen=$('pending-order-details')?.open;
     $('pending-orders').innerHTML=(orders.length?html`<details class="card order-queue" id="pending-order-details" ${ordersOpen?'open':''}><summary>${t('Compras por recibir o pagar')}: ${orders.length}</summary>`:'')+orders.map(p=>h('<article class="item order-card">')+row(state.materials.find(m=>m.id===p.materialId).name,quantity(p.qty))+row(t(p.status==='pending'?'Pendiente de recibir':'Recibido'),money(p.costCents??p.paymentCents))+(p.expectedDate?row(t('Entrega prevista'),p.expectedDate):'')+(p.status==='pending'?html`<button type="button" class="btn-editar" data-receive="${p.id}">Confirmar entrega completa</button>`:'')+(!p.paymentCents?html`<button type="button" class="btn-editar" data-pay-purchase="${p.id}">Confirmar pago completo</button>`:'')+html`<button type="button" class="btn-editar" data-detail="${p.id}" data-kind="purchase">Ver detalle o editar</button></article>`).join('')+(orders.length?h('</details>'):'');
@@ -531,15 +529,10 @@
     $('extra-new-product').addEventListener('click',()=>newProduct('resale'));
     $('extra-frequency').addEventListener('change',()=>{extraMode=$('extra-frequency').value==='monthly'?'recurring':'expense';updateExtraLabels();});
     $('manage-monthly').addEventListener('click',()=>{
-      monthlyReturnDraft={dirty:formDirty($('extra-form')),mode:extraMode,editing:extraEditing,due:extraDue,clean:cleanForms.get('extra-form'),fields:[...$('extra-form').querySelectorAll('input,select')].map(el=>({id:el.id,value:el.value,checked:el.checked}))};
-      returnToMonthly=false;$('extra-dialog').close();$('recurring-dialog').showModal();renderExtras();
+      returnToMonthly=false;$('recurring-dialog').showModal();renderExtras();
     });
     $('recurring-dialog').addEventListener('close',()=>{
-      if(returnToMonthly||!monthlyReturnDraft)return;
-      const draft=monthlyReturnDraft;monthlyReturnDraft=null;
-      openExtra(draft.mode,draft.editing,draft.due);
-      for(const field of draft.fields){const el=$(field.id);el.value=field.value;if(typeof field.checked==='boolean')el.checked=field.checked;}
-      cleanForms.set('extra-form',draft.clean);updateExtraLabels();$('manage-monthly').focus();
+      if(!returnToMonthly&&activeView==='home')$('manage-monthly').focus();
     });
     for(const id of ['purchase-received','purchase-pending','purchase-paid','purchase-unpaid','purchase-qty','purchase-payment','purchase-unit'])$(id).addEventListener('change',updatePurchaseImpact);
     $('extra-dialog').addEventListener('close',()=>{if(returnToMonthly){returnToMonthly=false;$('recurring-dialog').showModal();renderExtras();}});
@@ -590,7 +583,7 @@
       return;
     }
     if (btn.dataset.view) {
-      if(btn.dataset.view!==activeView) guard([activeForm()],()=>{switchView(btn.dataset.view);if(btn.closest('#home-due'))openDuePayments();});else if(btn.closest('#home-due'))openDuePayments();
+      if(btn.dataset.view!==activeView) guard([activeForm()],()=>switchView(btn.dataset.view));
     }
     if (btn.dataset.close) {
       const dialog=$(btn.dataset.close), form=dialog.querySelector('form');
@@ -702,7 +695,7 @@
     if(field && document.activeElement===field) field.blur();
   },{capture:true,passive:true});
   window.addEventListener('beforeunload',e=>{
-    if (monthlyReturnDraft?.dirty || (activeForm() && formDirty($(activeForm()))) || ['sale-dialog','cart-dialog','product-dialog','extra-dialog'].some(id=>$(id).open && formDirty($(id).querySelector('form')))) {e.preventDefault(); e.returnValue='';}
+    if ((activeForm() && formDirty($(activeForm()))) || ['sale-dialog','cart-dialog','product-dialog','extra-dialog'].some(id=>$(id).open && formDirty($(id).querySelector('form')))) {e.preventDefault(); e.returnValue='';}
   });
   $('resumen-root').addEventListener('click',event=>{
     const btn=event.target.closest('button'); if (!btn) return;

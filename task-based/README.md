@@ -1,8 +1,8 @@
 # Integrated task-based application
 
-## Current release — v2.27.1, 2 December 2026
+## Current release — v2.29.7, 3 December 2026
 
-The integrated release includes the current operational app and Sigvard Lindell's Summary. Four tabs: Home, Inventory, Cash and history, Summary. The release includes the clearer cash/summary roles and Sales / Expenses payment bars described below. The dated sections are a development history: statements such as "local only" describe those earlier stages.
+The integrated release includes the current operational app and Sigvard Lindell's Summary. Four tabs: Home, Inventory, History, Summary. It includes production-only hourly return, Card 3 `Return/h` / `Margin` / `Revenue` comparison, the combined cash/sales card with Sales / Expenses payment bars, and direct Home access to due monthly-payment confirmations and the monthly-expenses manager. The dated sections below are a development history: statements such as "local only" describe those earlier stages.
 
 Local preview: http://127.0.0.1:8081/task-based/
 
@@ -258,3 +258,16 @@ Hourly return now uses earnings and allocated production time from sold manufact
 ## Review snapshot v2.29.5 — 3 December 2026
 
 Includes the production-only hourly model above, more spacious Home cards, a 20 px gap below monthly-payment reminders, and a matching 20 px gap above the empty-Summary Go to Home button. Prepared on a review branch, not deployed to GitHub Pages. Verification: 183 tests passed; mobile ES/EN and offline checks completed locally.
+
+
+## Release v2.29.6 — 3 December 2026
+
+Replaced the Card 3 `Sales` (units) tab with **`Margin`** (`Margen`) showing gross margin after product costs `(Revenue − Product cost) / Revenue` across both manufactured and resale products, with a revenue-weighted `Avg` hairline, continuous performance gradient, negative-margin marker, and net dollar margin in each row's metadata. Production-only `Return/h` remains unchanged. Verification: 184 tests passed; mobile 320/360 px ES/EN and offline SW checks passed.
+
+
+## Release v2.29.7 — 3 December 2026
+
+Moved recurring monthly-expense controls onto the Home screen:
+- Moved **View my monthly expenses** (`#manage-monthly`) from the **Record an expense** modal onto Home directly above the offline-status banner (`#offline-status`), removing it from the expense modal and simplifying `#recurring-dialog` open/close focus handling.
+- Moved the collapsible amber **Monthly payments to confirm** card (`#monthly-due-details`, collapsed by default with `>= 44 px` action buttons) from **History** onto **Home** (`#home-due`), replacing the previous redirect button and removing `#recurring-due` from History.
+- Updated Service Worker and HTML asset lockstep to `v2.29.7`. Verification: 184 automated checks passed (`node --test tests/*.test.cjs`); 320/360 px ES/EN layout, interactive Home/History/Expense flows, and offline SW reload verified locally.
