@@ -1,5 +1,13 @@
 # App change log
 
+## v2.29.6 — 3 December 2026 (Card 3 Margin tab)
+
+### Product comparison (`Margin` / `Margen`)
+- Replaced the `Sales` (`Ventas` / `units`) tab in Card 3 with `Margin` (`Margen`), showing gross margin after product costs: `(Revenue − Product cost) / Revenue`.
+- Includes **both** manufactured products (FIFO material costs) and resale products (`source === 'resale'`, FIFO purchase costs), independent of recorded production time, while leaving production-only `Return/h` untouched.
+- Displays a revenue-weighted period average hairline (`Avg: XX%` / `Media: XX%`), the same continuous red-to-green performance gradient (`hourlyBarColor`) with red `3 px` markers for loss-making products (`<= 0%`), and net margin after product costs in each row's meta line (`{qty} units · {net} margin`).
+- Keeps `Top 2 + Bottom 2` expandable comparison (`> 4` products) with identical bar scale and hairline alignment collapsed vs. expanded, and bumps SW/asset lockstep to `v2.29.6`.
+
 ## v2.29.5 — 3 December 2026 (review branch)
 
 ### Included integration and compatibility fixes

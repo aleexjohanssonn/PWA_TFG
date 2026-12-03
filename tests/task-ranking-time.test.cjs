@@ -15,8 +15,8 @@ test('hourly collapsed view keeps true lowest results and hides unknown/zero-tim
 test('Top 2 and Bottom 2 use calculable results when unranked products follow',()=>{
  const s=fixture(6,1,1),x=model(s),full=model(s,{expanded:true});assert.deepEqual(x.card3.visibleRows.map(r=>r.rank),[1,2,5,6]);assert.deepEqual(x.card3.visibleRows.map(r=>r.hourlyCents),[10000,8000,2000,1000]);assert.equal(full.card3.allRows.at(-1).rank,null);assert.equal(x.card3.hiddenCount,4);assert.deepEqual(x.card3.allRows.map(r=>r.barPct),full.card3.allRows.map(r=>r.barPct));
 });
-test('Sales and Revenue still rank all products regardless of recorded time',()=>{
- const s=fixture();for(const metric of ['units','revenue']){const x=model(s,{metric,expanded:true});assert.deepEqual(x.card3.allRows.map(r=>r.rank),[1,2,3,4,5,6]);assert.equal(x.card3.visibleRows.length,6);}
+test('Margin and Revenue still rank all products regardless of recorded time',()=>{
+ const s=fixture();for(const metric of ['margin','revenue']){const x=model(s,{metric,expanded:true});assert.deepEqual(x.card3.allRows.map(r=>r.rank),[1,2,3,4,5,6]);assert.equal(x.card3.visibleRows.length,6);}
 });
 test('an entirely unassessable hourly list can still be opened without inventing ranks',()=>{
  const s=fixture(0,1,1),x=model(s);assert.equal(x.card3.visibleRows.length,0);assert.equal(x.card3.hiddenCount,2);const full=model(s,{expanded:true});assert.equal(full.card3.visibleRows.length,2);assert.ok(full.card3.visibleRows.every(r=>r.rank===null));L.setLanguage('en',{getItem(){},setItem(){}});assert.ok(R.renderResumenHTML(x,L).includes('View all 2 products'));

@@ -695,7 +695,7 @@ test('S8 (Scale & numerical safety): 500 transactions across 6 products & 12 mat
   const t0 = performance.now();
   const models = {};
   for (const periodDays of [7, 30, 'all']) {
-    for (const metric of ['hourly', 'units', 'revenue']) {
+    for (const metric of ['hourly', 'margin', 'revenue']) {
       models[`${periodDays}-${metric}`] = Resumen.computeResumenModel(r.state, Core, {nowMs: NOW, periodDays, metric});
     }
   }
