@@ -16,7 +16,7 @@ The original application provides two versions for different business profiles:
 
 Open the current application:
 
-https://aleexjohanssonn.github.io/PWA_TFG/task-based/
+https://aleexjohanssonn.github.io/PWA_TFG/app/
 
 The integrated version combines Alexander Johansson's operational workflows with Sigvard Lindell's Summary and decision-support page. Its four tabs are Home, Inventory, History, and Summary. It supports material purchases and delivery/payment status, separate batch production, products bought for resale, repeated entry, a multi-product basket, corrections, expenses and monthly reminders (with due-payment confirmation and the monthly-expenses manager directly on Home), backup/restore, and Spanish/English.
 
@@ -55,3 +55,6 @@ node --test tests/batch-core.test.cjs tests/batch-sw.test.cjs
 ```
 
 This work extends Alfonso Benavides Fortuny's original PWA; the batch workflow is part of Alexander Johansson's research assignment. Developer checks are not a substitute for user evaluation. See `batch-production/README.md` for data definitions and current limits.
+
+
+The previous `/task-based/` address remains available. `/app/` serves the same files and uses the same browser storage on this domain. After development changes run `node scripts/sync-app.cjs` before publishing.

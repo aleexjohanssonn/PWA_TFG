@@ -98,3 +98,7 @@ Both collaborators and AI assistants MUST preserve every invariant below.
 ## Local v2.29.3 — production-only hourly model (3 December 2026)
 
 Alexander explicitly requested removal of selling-time capture, manufacturing-only per-product/overall hourly math, and a usable partial average. Resale-only products remain in Sales/Revenue but are absent from Return/h. Unknown/zero-time manufactured products can still be viewed, unranked, through View all. Historical selling fields are preserved, not migrated away. Home omits the eyebrow/redundant intro, offline storage status follows the summary cards, dialogs inherit the header language, and two-column chooser arrows must not receive the Home text-column flex rule. Do not implement the future Margin metric as part of this change. Local changes require the usual checks and changelog; no automatic publication.
+
+
+## Public app address
+The public `/app/` folder mirrors `task-based/` byte for byte, preserving the existing address and same-origin local business records. After changing task-based assets, run `node scripts/sync-app.cjs` and include both folders in the same PR. The app-url regression test must pass. Each address has its own scoped service-worker cache; neither folder contains business data.
