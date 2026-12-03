@@ -175,7 +175,13 @@ test('presentation: History rename and cumulative Recorded cash balance placemen
  assert.ok(htmlFile.includes('aria-label="Historial"')&&htmlFile.includes('>Historial</button>'));
  assert.ok(htmlFile.includes('id="home-cash"'),'Home keeps recorded balance card');
  assert.ok(!htmlFile.includes('id="cash-total"'),'History removes duplicate headline balance card');
- assert.ok(htmlFile.includes('id="recurring-due"')&&htmlFile.includes('id="history-list"')&&htmlFile.includes('id="storage-help"'),'History retains due reminders, list and backup');
+ assert.ok(!htmlFile.includes('id="recurring-due"')&&htmlFile.includes('id="history-list"')&&htmlFile.includes('id="storage-help"'),'History retains list and backup after due reminders move to Home');
+ const homeSection=htmlFile.slice(htmlFile.indexOf('id="view-home"'),htmlFile.indexOf('id="view-inventory"'));
+ const extraDialog=htmlFile.slice(htmlFile.indexOf('id="extra-dialog"'),htmlFile.indexOf('id="action-dialog"'));
+ assert.ok(homeSection.includes('id="home-due"')&&homeSection.includes('id="manage-monthly"'),'Home hosts due reminders and View my monthly expenses button');
+ assert.ok(homeSection.indexOf('id="home-cash"')<homeSection.indexOf('id="manage-monthly"')&&homeSection.indexOf('id="manage-monthly"')<homeSection.indexOf('id="offline-status"'),'View my monthly expenses sits between Home summary cards and offline status');
+ assert.ok(!extraDialog.includes('id="manage-monthly"'),'Record an expense dialog no longer contains View my monthly expenses button');
+ assert.ok(appFile.includes("$('home-due').innerHTML=")&&appFile.includes('id="monthly-due-details"')&&!appFile.includes('recurring-due')&&!appFile.includes("$('manage-monthly').hidden"),'app.js renders collapsible due-payments module directly into #home-due and never hides #manage-monthly');
  assert.ok(!appFile.includes("'Caja e historial'"),'app.js page titles use Historial');
  // Summary places cumulative balance card above sticky toggle, invariant across 7d & 30d
  const r=runner(),p=r.run('product',{name:'Candle'});

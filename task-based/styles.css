@@ -225,7 +225,7 @@ header .header-sub { opacity:.8; }
 .hero .fila-mini { flex-wrap:wrap; }
 .hero .mini-stat { flex-basis:42%; }
 .hero .mini-stat:last-child { flex-basis:100%; }
-.history-search { margin-top:20px; }
+.history-search { margin-top:0; }
 .detail-row span { min-width:0; }
 .detail-row strong { overflow-wrap:anywhere; min-width:0; }
 .history-revisions { padding-left:18px; font-size:.86rem; line-height:1.6; }
@@ -463,7 +463,10 @@ dialog.modal-caja > form:not(.form-flow) > .btn + .btn { margin-top:var(--space-
 #view-home .task-card small { margin-top:5px;line-height:1.4; }
 #view-home .summary-card { padding:14px; }
 #view-home .summary-card strong { margin:6px 0; }
-#offline-status { margin-top:24px;padding:10px 12px;border-radius:8px; }
+#view-home .home-monthly-btn { margin:0;min-height:44px;padding:12px 14px;font-size:.92rem; }
+#offline-status { margin-top:var(--space-related);padding:10px 12px;border-radius:8px; }
 
 /* Separate monthly reminders from the first recording action. */
 #home-due:not(:empty) { margin-bottom:var(--space-module); }
+#home-due .due-card { margin:0; }
+#home-due .due-card button.btn-editar { min-height:44px; }

@@ -2,19 +2,19 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2.29.6">
+<meta name="app-version" content="2.29.7">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1a9e5c">
 <title>Mi Negocio · Tareas</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=2.29.6">
-<script src="core.js?v=2.29.6" defer></script>
-<script src="i18n.js?v=2.29.6" defer></script>
-<link rel="stylesheet" href="summary.css?v=2.29.6">
-<script src="resumen.js?v=2.29.6" defer></script>
-<script src="app.js?v=2.29.6" defer></script>
+<link rel="stylesheet" href="styles.css?v=2.29.7">
+<script src="core.js?v=2.29.7" defer></script>
+<script src="i18n.js?v=2.29.7" defer></script>
+<link rel="stylesheet" href="summary.css?v=2.29.7">
+<script src="resumen.js?v=2.29.7" defer></script>
+<script src="app.js?v=2.29.7" defer></script>
 <script src="select-controls.js" defer></script>
 </head>
 <body>
@@ -33,6 +33,7 @@
   <div class="summary-grid"><button type="button" class="summary-card" data-view="inventory"><span>Listos para vender</span><strong id="home-stock">0</strong><small>Ver inventario →</small></button><button type="button" class="summary-card" data-view="cash"><span>Saldo registrado</span><strong id="home-cash">$0.00</strong><small>Ver historial →</small></button></div>
 
   <details class="card start-guide" id="start-guide"><summary>¿Es tu primera vez? Ver los pasos</summary><ol><li>Registra los materiales que compras.</li><li>Crea el producto y registra lo que fabricaste.</li><li>Registra las ventas cuando ocurran.</li></ol><button type="button" class="btn btn-borde" id="new-product-home">Crear mi primer producto</button><p class="hint">Si compras productos ya hechos, elige «Registrar compra» y después «Productos para revender».</p></details>
+  <button type="button" class="btn btn-gris home-monthly-btn" id="manage-monthly">Ver mis gastos mensuales</button>
   <p id="offline-status" class="save-status" role="status">Los registros se guardan solo en este navegador.</p>
 </section>
 <section id="view-inventory" class="view" aria-label="Inventario" hidden>
@@ -62,7 +63,7 @@
   </form></div>
 </section>
 <section id="view-cash" class="view" aria-label="Historial" hidden>
-  <div id="recurring-due"></div><div class="campo history-search"><label for="history-search">Buscar un registro</label><input id="history-search" type="search" placeholder="Producto, material o tipo de registro"></div><details class="optional-fields" id="history-filters"><summary>Filtrar por año o tipo</summary><div class="fila-par"><div class="campo"><label for="history-year">Año</label><select id="history-year"><option value="">Todos los años</option></select></div><div class="campo"><label for="history-kind">Tipo</label><select id="history-kind"><option value="">Todos los registros</option><option value="purchase">Compras de material</option><option value="batch">Fabricación</option><option value="resale">Compras para revender</option><option value="sale">Ventas</option><option value="expense">Otros gastos</option></select></div></div></details><p class="filter-state" id="history-filter-state" hidden></p><button type="button" class="btn-editar" id="history-clear" hidden>Quitar filtros</button><div class="seccion-titulo">Movimientos · abre uno para editarlo</div><div id="history-months" class="month-tabs" role="group" aria-label="Mes del historial"></div><div id="history-list"></div><button type="button" class="btn btn-gris" id="history-more" hidden>Mostrar más registros</button>
+  <div class="campo history-search"><label for="history-search">Buscar un registro</label><input id="history-search" type="search" placeholder="Producto, material o tipo de registro"></div><details class="optional-fields" id="history-filters"><summary>Filtrar por año o tipo</summary><div class="fila-par"><div class="campo"><label for="history-year">Año</label><select id="history-year"><option value="">Todos los años</option></select></div><div class="campo"><label for="history-kind">Tipo</label><select id="history-kind"><option value="">Todos los registros</option><option value="purchase">Compras de material</option><option value="batch">Fabricación</option><option value="resale">Compras para revender</option><option value="sale">Ventas</option><option value="expense">Otros gastos</option></select></div></div></details><p class="filter-state" id="history-filter-state" hidden></p><button type="button" class="btn-editar" id="history-clear" hidden>Quitar filtros</button><div class="seccion-titulo">Movimientos · abre uno para editarlo</div><div id="history-months" class="month-tabs" role="group" aria-label="Mes del historial"></div><div id="history-list"></div><button type="button" class="btn btn-gris" id="history-more" hidden>Mostrar más registros</button>
   <button type="button" class="btn btn-gris history-backup" id="storage-help">Datos y copia de seguridad</button>
 </section>
 <section id="view-summary" class="view" aria-label="Resumen" hidden><div id="resumen-root"></div></section>
@@ -92,7 +93,7 @@
 <dialog class="modal-caja" id="purchase-choice-dialog" aria-labelledby="purchase-choice-title"><div class="dialog-heading"><button type="button" class="modal-cerrar" data-close="purchase-choice-dialog" aria-label="Cerrar">✕</button><h2 id="purchase-choice-title" tabindex="-1">¿Qué compraste?</h2></div><button type="button" class="task-card choice-card" data-task="purchase"><span><strong>Materiales para fabricar</strong><small>Por ejemplo: cera, harina o tela.</small></span><span aria-hidden="true">→</span></button><button type="button" class="task-card choice-card" data-extra="resale"><span><strong>Productos para revender</strong><small>Productos ya hechos que vas a vender sin fabricarlos.</small></span><span aria-hidden="true">→</span></button></dialog>
 <dialog class="modal-caja" id="extra-dialog" aria-labelledby="extra-title"><form class="form-flow" id="extra-form" novalidate><div class="dialog-heading"><button type="button" class="modal-cerrar" data-close="extra-dialog" aria-label="Cerrar">✕</button><h2 id="extra-title"></h2></div><p id="extra-intro" class="hint"></p>
 <div id="extra-product-field" class="campo" hidden><label for="extra-product">Producto</label><select id="extra-product"></select><button type="button" class="btn btn-gris btn-sm" id="extra-new-product">+ Crear un producto</button></div>
-<div id="extra-frequency-field" class="campo"><label for="extra-frequency">¿Es un gasto recurrente?</label><select id="extra-frequency"><option value="once">Pago único</option><option value="monthly">Sí, recordar cada mes</option></select><p class="field-help" id="extra-frequency-help">Un recordatorio no descuenta dinero. Confirma cada pago cuando lo hayas realizado.</p><button type="button" class="btn btn-gris btn-sm" id="manage-monthly">Ver mis gastos mensuales</button></div>
+<div id="extra-frequency-field" class="campo"><label for="extra-frequency">¿Es un gasto recurrente?</label><select id="extra-frequency"><option value="once">Pago único</option><option value="monthly">Sí, recordar cada mes</option></select><p class="field-help" id="extra-frequency-help">Un recordatorio no descuenta dinero. Confirma cada pago cuando lo hayas realizado.</p></div>
 <div id="extra-name-field" class="campo"><label for="extra-name">Concepto del gasto</label><input id="extra-name" maxlength="100" placeholder="Ej.: alquiler o transporte"></div>
 <div id="extra-qty-field" class="campo" hidden><label for="extra-qty">Unidades recibidas</label><input id="extra-qty" type="number" min="1" step="1" inputmode="numeric"></div>
 <div class="campo"><label for="extra-payment">Importe total ($)</label><input id="extra-payment" type="number" min="0.01" step="0.01" inputmode="decimal"></div>
