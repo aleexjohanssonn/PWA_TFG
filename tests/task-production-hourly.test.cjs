@@ -11,14 +11,14 @@ test('partial production average excludes unknown and zero-time revenue, includi
  assert.equal(C.hourlySummary(r.state).hourlyCents,3000);assert.equal(m.card2.avgHourlyCents,3000);assert.equal(m.card2.timeState,'partial');assert.equal(m.card3.allRows[0].hourlyCents,3000);
  assert.equal(JSON.stringify(r.state),before);C.validate(r.state);
 });
-test('resale is absent from Return/h but remains in Sales, Revenue and cash; mixed source receipts use exact cents',()=>{
+test('resale is absent from Return/h but remains in Margin, Revenue and cash; mixed source receipts use exact cents',()=>{
  const r=runner(),a=r.run('product',{name:'Hybrid'}),b=r.run('product',{name:'Resale only'});
  r.run('produce',{productId:a.id,qty:2,minutes:60,noMaterials:true,materials:[]});r.run('resale',{productId:a.id,qty:1,payment:3});r.run('resale',{productId:b.id,qty:1,payment:5});
  const sale=r.run('sellCart',{items:[{productId:a.id,qty:3,unitPrice:10},{productId:b.id,qty:1,unitPrice:100}],minutes:600});
  const t=C.saleTotals(sale,r.state),before=JSON.stringify(r.state),m=summary(r.state);
  assert.equal(t.netCents,12200);assert.equal(t.hourlyNetCents,2000);assert.equal(t.hourlySeconds,3600);assert.equal(t.hourlyCents,2000);assert.equal(m.card2.avgHourlyCents,2000);
  assert.equal(m.card2.salesInCents,13000);assert.equal(m.cashCents,12200);assert.equal(m.card3.allRows.length,1);assert.equal(m.card3.allRows[0].hourlyCents,2000);
- for(const metric of ['units','revenue'])assert.equal(R.computeResumenModel(r.state,C,{periodDays:'all',metric}).card3.allRows.length,2);
+ for(const metric of ['margin','revenue'])assert.equal(R.computeResumenModel(r.state,C,{periodDays:'all',metric}).card3.allRows.length,2);
  assert.equal(JSON.stringify(r.state),before);
 });
 test('average is time weighted and legacy selling fields never change results or stored data',()=>{

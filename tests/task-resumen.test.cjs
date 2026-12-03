@@ -319,12 +319,15 @@ test('Scenario 1 (7d This week): active crisis, two-tier stock, busy-work, and s
   assert.deepEqual(m.card3.top3.map(r => r.finishedStock), [0, 2, 8]);
   assert.deepEqual(m.card3.top3.map(r => r.busyWork), [false, false, true]);
 
-  // Card 3 (units & revenue metrics)
-  const mUnits = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'units', nowMs: REF_NOW_MS });
-  assert.equal(mUnits.card3.showHairline, false);
-  assert.deepEqual(mUnits.card3.top3.map(r => [r.name, r.unitsSold]), [
-    [NAMES.pMini, 5], [NAMES.pPeq, 4], [NAMES.pGra, 3]
+  // Card 3 (margin & revenue metrics)
+  const mMargin = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'margin', nowMs: REF_NOW_MS });
+  assert.equal(mMargin.card3.showHairline, true);
+  assert.equal(mMargin.card3.personalAvgMarginPct, 67);
+  assert.equal(mMargin.card3.hairlinePct, 67);
+  assert.deepEqual(mMargin.card3.top3.map(r => [r.name, r.marginPct, r.netCents, r.costCents]), [
+    [NAMES.pGra, 73, 8376, 3024], [NAMES.pPeq, 64, 5080, 2916], [NAMES.pMini, 60, 4935, 3315]
   ]);
+  assert.deepEqual(mMargin.card3.top3.map(r => r.barPct), [73, 64, 60]);
 
   const mRev = Resumen.computeResumenModel(state, Core, { periodDays: 7, metric: 'revenue', nowMs: REF_NOW_MS });
   assert.equal(mRev.card3.showHairline, false);
@@ -352,9 +355,11 @@ test('Scenario 1 (30d This month): Cards 1 & 4 remain period-independent while C
 
   assert.equal(m30.card3.hairlinePct, 64);
 
-  const m30Units = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'units', nowMs: REF_NOW_MS });
-  assert.deepEqual(m30Units.card3.top3.map(r => [r.name, r.unitsSold]), [
-    [NAMES.pPeq, 16], [NAMES.pMini, 15], [NAMES.pGra, 14]
+  const m30Margin = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'margin', nowMs: REF_NOW_MS });
+  assert.equal(m30Margin.card3.showHairline, true);
+  assert.equal(m30Margin.card3.personalAvgMarginPct, 68);
+  assert.deepEqual(m30Margin.card3.top3.map(r => [r.name, r.marginPct]), [
+    [NAMES.pGra, 73], [NAMES.pPeq, 64], [NAMES.pMini, 60]
   ]);
 
   const m30Rev = Resumen.computeResumenModel(state, Core, { periodDays: 30, metric: 'revenue', nowMs: REF_NOW_MS });
@@ -584,7 +589,8 @@ test('HTML smoke (Scenario 1, EN & ES): 1->4->toggle->2->3 order, Phase 4B rules
   assert.ok(card3Html.includes('resumen-avg-tick') && card3Html.includes('resumen-hairline'));
   assert.ok(card3Html.includes('Many hours'));
   assert.ok(card3Html.includes('Out of stock') && card3Html.includes('2 ready') && card3Html.includes('8 ready'));
-  assert.ok(card3Html.includes('Return/h') && card3Html.includes('Sales') && card3Html.includes('Revenue'));
+  assert.ok(card3Html.includes('Return/h') && card3Html.includes('Margin') && card3Html.includes('Revenue'));
+  assert.ok(!card3Html.includes('data-resumen-metric="units"'), 'Removed Sales/units tab must not render');
 
   // Spanish mode
   I18n.setLanguage('es', memStore);
@@ -734,9 +740,9 @@ test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no di
   assert.ok(es7Col.includes('Ver los 7 productos') && es7Col.includes('Muchas horas'));
   assert.ok(es7Exp.includes('Ver menos') && es7Exp.includes('Todos los productos según rendimiento por hora de fabricación'));
 
-  // Also verify units & revenue subtitles in EN & ES
+  // Also verify margin & revenue subtitles and identical collapsed/expanded hairline in EN & ES
   for (const [metric, colEn, allEn] of [
-    ['units', 'Top 2 and bottom 2 by units sold', 'All products by units sold'],
+    ['margin', 'Top 2 and bottom 2 by margin after product costs', 'All products by margin after product costs'],
     ['revenue', 'Top 2 and bottom 2 by total revenue', 'All products by total revenue']
   ]) {
     I18n.setLanguage('en', memStore);
@@ -744,6 +750,104 @@ test('Card 3 Top 2 + Bottom 2 expandable gap: 2/3/4 products show all with no di
     const me = Resumen.computeResumenModel(st7, Core, { periodDays: 7, metric, expanded: true, nowMs: REF_NOW_MS });
     assert.ok(Resumen.renderResumenHTML(mc, I18n).includes(colEn));
     assert.ok(Resumen.renderResumenHTML(me, I18n).includes(allEn));
+    assert.equal(mc.card3.hairlinePct, me.card3.hairlinePct, `Hairline identical collapsed vs expanded under metric=${metric}`);
     assert.ok(mc.card3.allRows.every(x => x.barPct > 0), `All 7 rows have barPct under metric=${metric}`);
   }
+});
+
+test('Card 3 Margin tab: includes both manufactured and resale products, handles incomplete time, discounted baskets, and negative margins', () => {
+  const r = createRunner();
+  const mat = r.run('purchase', { name: 'Wax', qty: 10, unit: 'kg', payment: 100 }, 5); // $10/kg
+  const pMade = r.run('product', { name: 'Handmade Candle' }, 5);
+  const pNoMat = r.run('product', { name: 'Custom Engraving' }, 5);
+  const pResaleHigh = r.run('product', { name: 'Resale Lighter' }, 5);
+  const pResaleLoss = r.run('product', { name: 'Resale Tray' }, 5);
+
+  // Manufactured with materials + unknown time (timeKnown: false) -> Margin must STILL rank it!
+  r.run('produce', { productId: pMade.id, qty: 5, minutes: 0, timeKnown: false, materials: [{ materialId: mat.materialId, qty: 2 }] }, 4);
+  // Manufactured with zero materials + known time -> 100% margin
+  r.run('produce', { productId: pNoMat.id, qty: 5, minutes: 30, timeKnown: true, materials: [], noMaterials: true }, 4);
+  // Resale products (source === 'resale', excluded from Return/h but included in Margin)
+  r.run('resale', { productId: pResaleHigh.id, qty: 10, payment: 40 }, 4); // $4/unit cost
+  r.run('resale', { productId: pResaleLoss.id, qty: 5, payment: 100 }, 4); // $20/unit cost
+
+  // Mixed cart sale with a $10 discount: Handmade Candle (2 @ $15 = $30) + Resale Lighter (2 @ $10 = $20) -> list $50, paid $40
+  // Proportional allocation: Candle gets $24 (cost $8 -> net $16, 67%), Lighter gets $16 (cost $8 -> net $8, 50%)
+  r.run('sellCart', {
+    items: [
+      { productId: pMade.id, qty: 2, unitPrice: 15 },
+      { productId: pResaleHigh.id, qty: 2, unitPrice: 10 }
+    ],
+    payment: 40,
+    minutes: 0,
+    timeKnown: true
+  }, 2);
+  // Zero-material product sale: 1 @ $20 -> cost $0, net $20, 100% margin
+  r.run('sell', { productId: pNoMat.id, qty: 1, payment: 20, minutes: 0, timeKnown: true }, 1.5);
+  // Loss-making resale sale: 1 @ $16 -> cost $20, net -$4, -25% margin
+  r.run('sell', { productId: pResaleLoss.id, qty: 1, payment: 16, minutes: 0, timeKnown: true }, 1);
+
+  // Verify Return/h remains production-only (excludes both resale items; pMade unranked)
+  const mHourly = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, metric: 'hourly', expanded: true, nowMs: REF_NOW_MS });
+  assert.deepEqual(mHourly.card3.allRows.map(x => [x.name, x.rank]), [
+    ['Custom Engraving', 1],
+    ['Handmade Candle', null]
+  ]);
+
+  // Verify Margin includes ALL 4 products (manufactured + resale + unknown time)
+  const m = Resumen.computeResumenModel(r.state, Core, { periodDays: 7, metric: 'margin', nowMs: REF_NOW_MS });
+  assertNoInvalidNumbers(m);
+
+  // Total rev = 2400 + 1600 + 2000 + 1600 = 7600; Total cost = 800 + 800 + 0 + 2000 = 3600; Total net = 4000 -> 4000/7600 = 52.63% -> 53%
+  assert.equal(m.card3.showHairline, true);
+  assert.equal(m.card3.personalAvgMarginPct, 53);
+  assert.equal(m.card3.hairlinePct, 53);
+
+  assert.deepEqual(m.card3.allRows.map(x => [x.rank, x.name, x.marginPct, x.netCents, x.barPct, x.isNegative]), [
+    [1, 'Custom Engraving', 100, 2000, 100, false],
+    [2, 'Handmade Candle', 67, 1600, 67, false],
+    [3, 'Resale Lighter', 50, 800, 50, false],
+    [4, 'Resale Tray', -25, -400, 0, true]
+  ]);
+  assert.equal(m.card3.allRows[0].marginBarTone, 'green');
+  assert.equal(m.card3.allRows[3].marginBarTone, 'red');
+  assert.equal(m.card3.allRows[3].marginBarColor, 'hsl(0,68%,50%)');
+
+  // Verify EN & ES HTML rendering for Margin tab
+  I18n.setLanguage('en', memStore);
+  const en = Resumen.renderResumenHTML(m, I18n, { periodDays: 7, metric: 'margin' });
+  const c3En = en.slice(en.indexOf('resumen-c3'));
+  assert.ok(!/\{\w+\}/.test(en), 'No unresolved placeholders in EN Margin HTML');
+  assert.ok(!en.includes('$-'), 'No $- negative formatting');
+  assert.ok(c3En.includes('Avg: 53%') && c3En.includes('resumen-hairline'));
+  assert.ok(c3En.includes('100%') && c3En.includes('67%') && c3En.includes('50%') && c3En.includes('-25%'));
+  assert.ok(c3En.includes('2 units · $16.00 margin') && c3En.includes('2 units · $8.00 margin') && c3En.includes('1 units · -$4.00 margin'));
+  assert.ok(c3En.includes('resumen-bar-neg'), 'Loss-making product renders red negative bar marker');
+  assert.ok(!c3En.includes('Many hours'), 'Margin tab omits hourly busy-work badge');
+
+  I18n.setLanguage('es', memStore);
+  const es = Resumen.renderResumenHTML(m, I18n, { periodDays: 7, metric: 'margin' });
+  const c3Es = es.slice(es.indexOf('resumen-c3'));
+  assert.ok(!/\{\w+\}/.test(es), 'No unresolved placeholders in ES Margin HTML');
+  assert.ok(c3Es.includes('Media: 53%'));
+  assert.ok(c3Es.includes('2 uds. · $16.00 margen') && c3Es.includes('1 uds. · -$4.00 margen'));
+  assert.ok(c3Es.includes('Todos los productos según margen tras coste de productos'));
+
+  // Edge: when overall business net <= 0, Margin suppresses hairline cleanly without NaN
+  const rLoss = createRunner();
+  const pa = rLoss.run('product', { name: 'Resale A' }, 4);
+  const pb = rLoss.run('product', { name: 'Resale B' }, 4);
+  rLoss.run('resale', { productId: pa.id, qty: 2, payment: 40 }, 3); // $20/u
+  rLoss.run('resale', { productId: pb.id, qty: 2, payment: 40 }, 3); // $20/u
+  rLoss.run('sell', { productId: pa.id, qty: 1, payment: 10, minutes: 0 }, 1); // -100%
+  rLoss.run('sell', { productId: pb.id, qty: 1, payment: 25, minutes: 0 }, 1); // +20% (total net -$5)
+  const mLoss = Resumen.computeResumenModel(rLoss.state, Core, { periodDays: 7, metric: 'margin', nowMs: REF_NOW_MS });
+  assertNoInvalidNumbers(mLoss);
+  assert.equal(mLoss.card3.showHairline, false);
+  assert.equal(mLoss.card3.hairlinePct, null);
+  assert.equal(mLoss.card3.personalAvgMarginPct, -14);
+  assert.deepEqual(mLoss.card3.allRows.map(x => [x.name, x.marginPct, x.isNegative]), [
+    ['Resale B', 20, false],
+    ['Resale A', -100, true]
+  ]);
 });

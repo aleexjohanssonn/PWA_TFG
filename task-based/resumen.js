@@ -23,6 +23,7 @@
   const formatQty = q => !Number.isFinite(q) ? '0' : String(Math.round(q * 100) / 100);
   const formatMoney = c => !Number.isFinite(c) ? '$0.00' : (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
   const median = vals => { if (!vals.length) return 0; const s = vals.slice().sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const pctRound = (num, den) => { if (!den || den <= 0) return null; const v = Math.round((num * 100) / den); return Object.is(v, -0) ? 0 : v; };
   const lerp = (a, b, t) => Math.round(a + (b - a) * t);
   const hsl = (h, s, l) => `hsl(${h},${s}%,${l}%)`;
   function roundBuyQty(need, unit) {
@@ -51,7 +52,7 @@
 
   function computeResumenModel(state, Core, opts) {
     const o = opts || {}, periodDays = o.periodDays === 'all' ? 'all' : o.periodDays === 30 ? 30 : 7;
-    const metric = o.metric === 'units' || o.metric === 'revenue' ? o.metric : 'hourly';
+    const metric = o.metric === 'margin' || o.metric === 'revenue' ? o.metric : 'hourly';
     const expanded = o.expanded === true;
     const now = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
     const toLocalDay = typeof Core.localDate === 'function'
@@ -134,43 +135,60 @@
       for (const s of curSales) for (const l of Core.saleLineTotals(s, state)) {
         if(mtr==='hourly' && !l.manufacturedCount)continue;
         let r = acc.get(l.productId);
-        if (!r) acc.set(l.productId, r = {productId:l.productId, name:l.productName, unitsSold:0, revenueCents:0, netCents:0, hourlyNetCents:0, hourlyQty:0, seconds:0, incomplete:false});
-        r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.netCents += l.netCents; r.seconds += l.hourlySeconds; r.hourlyNetCents+=l.hourlyNetCents; r.hourlyQty+=l.hourlyQty;
+        if (!r) acc.set(l.productId, r = {productId:l.productId, name:l.productName, unitsSold:0, revenueCents:0, costCents:0, netCents:0, hourlyNetCents:0, hourlyQty:0, seconds:0, incomplete:false});
+        r.unitsSold += l.qty; r.revenueCents += l.paymentCents; r.costCents += l.costCents; r.netCents += l.netCents; r.seconds += l.hourlySeconds; r.hourlyNetCents+=l.hourlyNetCents; r.hourlyQty+=l.hourlyQty;
         if (!l.timeComplete) r.incomplete = true;
       }
-      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, expanded:false, hiddenCount:0, topRows:[], bottomRows:[], visibleRows:[], top3:[], allRows});
+      const emptyRank = (reason, allRows) => ({empty:true, reason, metric:mtr, showHairline:false, hairlinePct:null, personalAvgHourlyCents:avg, personalAvgMarginPct:null, expanded:false, hiddenCount:0, topRows:[], bottomRows:[], visibleRows:[], top3:[], allRows});
       if (!acc.size) return emptyRank('none', []);
       const rows = [...acc.values()].map(r => {
         const finishedStock = Core.stock(state, r.productId), timeState = r.seconds ? (r.incomplete?'partial':'complete') : r.incomplete?'incomplete':'zero_recorded';
-        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:r.seconds>0 ? Math.round((r.hourlyNetCents * 3600) / r.seconds) : null, payBarTone:'avg', payBarColor:null, busyWork:false, rank:0, barPct:0, isNegative:false};
+        const marginPct = pctRound(r.netCents, r.revenueCents);
+        return {...r, finishedStock, stockTone:finishedStock <= 0 ? 'red' : finishedStock <= 2 ? 'amber' : 'green', timeState, hourlyCents:r.seconds>0 ? Math.round((r.hourlyNetCents * 3600) / r.seconds) : null, marginPct, payBarTone:'avg', payBarColor:null, marginBarTone:'avg', marginBarColor:null, busyWork:false, rank:0, barPct:0, isNegative:false};
       });
       if (rows.length === 1 && !(mtr === 'hourly' && rows[0].hourlyCents === null)) return emptyRank('one_more', rows);
       const medSec = median(rows.map(r => r.seconds)), hasAvg = avg !== null && avg > 0;
       const lo = hasAvg ? Math.round(0.75 * avg) : 0, hi = hasAvg ? Math.round(1.10 * avg) : 0;
+      const totRevCents = rows.reduce((s, r) => s + r.revenueCents, 0), totNetCents = rows.reduce((s, r) => s + r.netCents, 0);
+      const avgMarginRatio = totRevCents > 0 ? totNetCents / totRevCents : null, avgMarginPct = pctRound(totNetCents, totRevCents);
+      const hasMarginAvg = avgMarginRatio !== null && avgMarginRatio > 0;
       for (const r of rows) {
         r.payBarColor = hourlyBarColor(r.hourlyCents, hasAvg ? avg : null);
         if (!hasAvg) r.payBarTone = r.hourlyCents === null ? 'neutral' : r.hourlyNetCents <= 0 ? 'red' : 'avg';
         else if (r.hourlyCents === null) r.payBarTone = 'neutral';
         else if (r.hourlyNetCents <= 0 || r.hourlyCents < lo) { r.payBarTone = 'red'; r.busyWork = r.unitsSold >= 3 && r.seconds >= medSec; }
         else r.payBarTone = r.hourlyCents >= hi ? 'green' : 'avg';
+        const mr = r.revenueCents > 0 ? r.netCents / r.revenueCents : null;
+        r.marginBarColor = hourlyBarColor(mr, hasMarginAvg ? avgMarginRatio : null);
+        if (!hasMarginAvg) r.marginBarTone = mr === null ? 'neutral' : r.netCents <= 0 ? 'red' : 'avg';
+        else if (mr === null) r.marginBarTone = 'neutral';
+        else if (r.netCents <= 0 || mr < 0.75 * avgMarginRatio) r.marginBarTone = 'red';
+        else r.marginBarTone = mr >= 1.10 * avgMarginRatio ? 'green' : 'avg';
       }
       rows.sort((a, b) => {
         if (mtr === 'hourly') {
           if ((a.hourlyCents !== null) !== (b.hourlyCents !== null)) return a.hourlyCents !== null ? -1 : 1;
           if (a.hourlyCents !== null && b.hourlyCents !== a.hourlyCents) return b.hourlyCents - a.hourlyCents;
-        } else if (mtr === 'units' && b.unitsSold !== a.unitsSold) return b.unitsSold - a.unitsSold;
-        else if (mtr === 'revenue' && b.revenueCents !== a.revenueCents) return b.revenueCents - a.revenueCents;
+        } else if (mtr === 'margin') {
+          const am = a.revenueCents > 0 ? a.netCents / a.revenueCents : null, bm = b.revenueCents > 0 ? b.netCents / b.revenueCents : null;
+          if ((am !== null) !== (bm !== null)) return am !== null ? -1 : 1;
+          if (am !== null && bm !== am) return bm - am;
+          if (b.netCents !== a.netCents) return b.netCents - a.netCents;
+        } else if (mtr === 'revenue' && b.revenueCents !== a.revenueCents) return b.revenueCents - a.revenueCents;
         return a.name.localeCompare(b.name);
       });
       let rank = 0;
       rows.forEach(r => { r.rank = mtr === 'hourly' && r.hourlyCents === null ? null : ++rank; });
-      const showHairline = mtr === 'hourly' && hasAvg;
-      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...rows.map(r => Math.max(0, r.hourlyCents || 0)), 1) : Math.max(...rows.map(r => mtr === 'units' ? r.unitsSold : r.revenueCents), 1);
-      const hairlinePct = showHairline ? Math.min(100, Math.round((avg / maxVal) * 100)) : null;
+      const showHairline = mtr === 'hourly' ? hasAvg : mtr === 'margin' ? hasMarginAvg : false;
+      const maxVal = mtr === 'hourly' ? Math.max(avg || 0, ...rows.map(r => Math.max(0, r.hourlyCents || 0)), 1)
+        : mtr === 'margin' ? 1 : Math.max(...rows.map(r => r.revenueCents), 1);
+      const hairlinePct = !showHairline ? null
+        : mtr === 'hourly' ? Math.min(100, Math.round((avg / maxVal) * 100))
+        : Math.max(0, Math.min(100, Math.round(avgMarginRatio * 100)));
       for (const r of rows) {
-        const val = mtr === 'hourly' ? r.hourlyCents : mtr === 'units' ? r.unitsSold : r.revenueCents;
+        const val = mtr === 'hourly' ? r.hourlyCents : mtr === 'margin' ? (r.revenueCents > 0 ? r.netCents / r.revenueCents : null) : r.revenueCents;
         r.barPct = val === null ? 0 : Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
-        r.isNegative = mtr === 'hourly' && r.hourlyCents !== null && r.hourlyNetCents <= 0;
+        r.isNegative = (mtr === 'hourly' && r.hourlyCents !== null && r.hourlyNetCents <= 0) || (mtr === 'margin' && r.marginPct !== null && r.netCents <= 0);
       }
       const top3 = rows.slice(0, 3), rankedRows = mtr === 'hourly' ? rows.filter(r => r.hourlyCents !== null) : rows;
       const unrankedRows = mtr === 'hourly' ? rows.filter(r => r.hourlyCents === null) : [];
@@ -178,7 +196,7 @@
       const topRows = exp ? rows : split ? rankedRows.slice(0, 2) : rankedRows;
       const bottomRows = !exp && split ? rankedRows.slice(-2) : [];
       const visibleRows = exp ? rows : [...topRows, ...bottomRows], hiddenCount = rows.length - visibleRows.length;
-      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, expanded:exp, collapsible, hiddenCount, topRows, bottomRows, visibleRows, top3, allRows:rows};
+      return {empty:false, reason:null, metric:mtr, showHairline, hairlinePct, personalAvgHourlyCents:avg, personalAvgMarginPct:avgMarginPct, expanded:exp, collapsible, hiddenCount, topRows, bottomRows, visibleRows, top3, allRows:rows};
     }
 
     function actions() {
@@ -332,8 +350,8 @@
     P4_ZERO_TIME_OK: ['Tus ventas recientes son positivas, sin tiempo registrado.', 'Próximo paso: Registra el tiempo si quieres comparar tu rendimiento por hora.'],
     P4_INCOMPLETE_TIME_OK: ['Tus ventas recientes son positivas, pero falta registrar algunos tiempos.', 'Próximo paso: Completa el tiempo de fabricación en Historial para comparar el rendimiento por hora.']
   };
-  const C3_SUB_SPLIT = {hourly:'2 mejores y 2 menores según rendimiento por hora de fabricación', units:'2 mejores y 2 menores según unidades vendidas', revenue:'2 mejores y 2 menores según ingresos totales'};
-  const C3_SUB_ALL = {hourly:'Todos los productos según rendimiento por hora de fabricación', units:'Todos los productos según unidades vendidas', revenue:'Todos los productos según ingresos totales'};
+  const C3_SUB_SPLIT = {hourly:'2 mejores y 2 menores según rendimiento por hora de fabricación', margin:'2 mejores y 2 menores según margen tras coste de productos', revenue:'2 mejores y 2 menores según ingresos totales'};
+  const C3_SUB_ALL = {hourly:'Todos los productos según rendimiento por hora de fabricación', margin:'Todos los productos según margen tras coste de productos', revenue:'Todos los productos según ingresos totales'};
 
   function renderResumenHTML(model, I18n, opts) {
     const o = opts || {}, requestedPeriod = o.periodDays ?? model.periodDays, period = requestedPeriod === 'all' ? 'all' : requestedPeriod === 30 ? 30 : 7;
@@ -420,22 +438,27 @@
     const expanded3 = collapsible3 && (o.expanded !== undefined ? !!o.expanded : !!c3.expanded);
     const hiddenCount3 = collapsible3 && !expanded3 ? allRows3.length - (split3 ? 4 : rankedRows3.length) : 0;
     const subMap3 = split3 && !expanded3 ? C3_SUB_SPLIT : !expanded3 && unrankedRows3.length ? {hourly:'Productos con rendimiento por hora calculable'} : C3_SUB_ALL;
-    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'units', metric === 'units', 'Ventas')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(subMap3[metric] || subMap3.hourly)}</p>`;
+    const seg3 = `<div class="resumen-seg resumen-seg-3" role="group">${segBtn('metric', 'hourly', metric === 'hourly', 'Rendimiento/h')}${segBtn('metric', 'margin', metric === 'margin', 'Margen')}${segBtn('metric', 'revenue', metric === 'revenue', 'Ingresos')}</div><p class="resumen-c3-sub">${tx(subMap3[metric] || subMap3.hourly)}</p>`;
     let body3 = '';
     if (c3.empty) {
       body3 = `<p class="item-sub">${tx(c3.reason === 'one_more' ? 'Vende 1 producto distinto más en este periodo para compararlos.' : 'Vende al menos 2 productos distintos para ver cuál rinde mejor.')}</p>`;
     } else {
       const clampPct = c3.hairlinePct !== null ? Math.max(16, Math.min(84, c3.hairlinePct)) : 50;
       const line = c3.showHairline ? `<span class="resumen-hairline" style="left:${c3.hairlinePct}%" aria-hidden="true"></span>` : '';
-      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)})}</span><span class="resumen-avg-stem" style="left:${c3.hairlinePct}%" aria-hidden="true"></span></div>` : '';
+      const avgLabel = metric === 'margin' ? tx('Media: {pct}%', {pct:c3.personalAvgMarginPct}) : tx('Media: {rate}/h', {rate:formatMoney(c3.personalAvgHourlyCents)});
+      const avgPill = c3.showHairline ? `<div class="resumen-avg-row"><span class="resumen-avg-pill" style="left:${clampPct}%"><span class="resumen-avg-tick" aria-hidden="true"></span>${avgLabel}</span><span class="resumen-avg-stem" style="left:${c3.hairlinePct}%" aria-hidden="true"></span></div>` : '';
       const renderRow3 = (r, i) => {
         const rank = metric === 'hourly' && r.hourlyCents === null ? null : r.rank || (i + 1);
         const val = metric === 'hourly' ? (r.hourlyCents !== null ? `${formatMoney(r.hourlyCents)}/h` : tx(r.timeState === 'incomplete' ? 'Tiempo incompleto' : 'Tiempo registrado: 0 min'))
-          : metric === 'units' ? `${r.unitsSold} ${escapeHtml(ul('unidades', r.unitsSold))}` : formatMoney(r.revenueCents);
-        const meta = r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:metric==='hourly'&&r.hourlyCents!==null?r.hourlyQty:r.unitsSold, hours:formatHours(r.seconds)});
+          : metric === 'margin' ? (r.marginPct !== null ? `${r.marginPct}%` : '—') : formatMoney(r.revenueCents);
+        const meta = metric === 'margin' ? tx('{qty} uds. · {net} margen', {qty:r.unitsSold, net:formatMoney(r.netCents)})
+          : r.timeState === 'incomplete' ? tx('{qty} uds. · Tiempo incompleto', {qty:r.unitsSold}) : tx('{qty} uds. · {hours} h total', {qty:metric==='hourly'&&r.hourlyCents!==null?r.hourlyQty:r.unitsSold, hours:formatHours(r.seconds)});
         const stTag = r.finishedStock <= 0 ? bdg('red', tx('Sin stock')) : bdg(r.stockTone, tx('{qty} listos', {qty:r.finishedStock}));
-        const barStyle = `width:${r.barPct}%${metric === 'hourly' && r.payBarColor ? `;background:${r.payBarColor}` : ''}`;
-        return `<li class="resumen-p-row" ${rank === null ? 'data-unranked="true"' : `data-rank="${rank}"`} tabindex="-1"><div class="resumen-p-top"><span class="item-nombre">${rank === null ? '' : '#'+rank+' '}${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : 'resumen-bar-blue'}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${rank === null ? '' : line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${r.busyWork ? bdg('clock', tx('Muchas horas')) : ''}${stTag}</span></div></li>`;
+        const barTone = metric === 'hourly' ? `resumen-bar-${r.payBarTone}` : metric === 'margin' ? `resumen-bar-${r.marginBarTone}` : 'resumen-bar-blue';
+        const barColor = metric === 'hourly' ? r.payBarColor : metric === 'margin' ? r.marginBarColor : null;
+        const barStyle = `width:${r.barPct}%${barColor ? `;background:${barColor}` : ''}`;
+        const busyChip = metric === 'hourly' && r.busyWork ? bdg('clock', tx('Muchas horas')) : '';
+        return `<li class="resumen-p-row" ${rank === null ? 'data-unranked="true"' : `data-rank="${rank}"`} tabindex="-1"><div class="resumen-p-top"><span class="item-nombre">${rank === null ? '' : '#'+rank+' '}${escapeHtml(r.name)}</span><strong class="resumen-p-val">${val}</strong></div><div class="resumen-track resumen-track-p"><span class="resumen-fill ${barTone}${r.isNegative ? ' resumen-bar-neg' : ''}" style="${barStyle}"></span>${rank === null ? '' : line}</div><div class="resumen-p-meta"><span class="item-sub">${meta}</span><span class="resumen-chips">${busyChip}${stTag}</span></div></li>`;
       };
       let listHtml3 = '';
       if (collapsible3 && !expanded3) {
